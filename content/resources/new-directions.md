@@ -1,7 +1,7 @@
 ---
 title: "New directions, 2024 to 2026"
 linkTitle: "New directions"
-weight: 14
+weight: 20
 ---
 
 The trends that cut across the chapters, with pointers to where each is treated in detail. Preprints are marked.

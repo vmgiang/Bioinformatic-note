@@ -7,7 +7,7 @@ sidebar:
 math: true
 ---
 
-Thirteen chapters, one per data type or skill, each written on the same four levels:
+Nineteen chapters, one per data type or skill, each written on the same four levels:
 
 1. **Beginner.** What the assay physically measures, the file formats, and at least one statistic computed by hand on toy numbers.
 2. **Intermediate.** The standard workflow step by step, the tool for each step and why, QC metrics with thresholds and their source, and the usual pitfalls.
@@ -33,6 +33,12 @@ Most chapters end with a **bridge to statistical genetics** box: how the assay f
 | 11 | [Liftover and k-mer methods](liftover-kmers/) | Moving between assemblies; counting and sketching k-mers |
 | 12 | [Pipelines and workflow managers](pipelines/) | Nextflow, Snakemake, WDL, CWL, Galaxy, standards |
 | 13 | [Learning paths and running a core](learning/) | A curriculum from Unix to fine-mapping |
+| 14 | [Clinical variant interpretation and rare disease](clinical-variants/) | From a VCF to an ACMG classification and a diagnosis |
+| 15 | [Pharmacogenomics](pharmacogenomics/) | Star alleles, phenotypes and dosing guidelines |
+| 16 | [Molecular QTLs and causal inference](molecular-qtl/) | eQTL to colocalisation, TWAS and Mendelian randomisation |
+| 17 | [Functional genomics screens](functional-screens/) | CRISPR screens, MPRA and variant-effect maps |
+| 18 | [Microbiome and metagenomics](microbiome/) | Amplicon and shotgun data, compositionality, diversity |
+| 19 | [Statistical models: a cheat-sheet](statistical-models/) | The models behind every chapter, with worked examples |
 | — | [New directions, 2024 to 2026](new-directions/) | The cross-cutting trends in one page |
 
 ## What changed since a 2023-era reading list
