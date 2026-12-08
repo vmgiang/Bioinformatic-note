@@ -1,59 +1,18 @@
 baseURL: "https://vmgiang.github.io/vmgiang-bioinfo.github.io/"
-locale: "vi"
-defaultContentLanguage: "vi"
 title: "Minh Giang — Notes"
-theme: "PaperMod"
-pagination:
-  pagerSize: 10
+theme: "hextra"
+defaultContentLanguage: "en"
 enableRobotsTXT: true
-enableEmoji: false
-
-params:
-  env: production
-  description: "Ghi chép về bioinformatics, genomics và machine learning."
-  author: "Vu Minh Giang"
-  defaultTheme: auto
-  ShowReadingTime: true
-  ShowCodeCopyButtons: true
-  ShowToc: true
-  TocOpen: false
-  ShowPostNavLinks: true
-  ShowBreadCrumbs: false
-  homeInfoParams:
-    Title: "Chào mừng"
-    Content: "Ghi chép về bioinformatics, genomics và machine learning."
-  socialIcons:
-    - name: github
-      url: "https://github.com/vmgiang"
-    - name: rss
-      url: "index.xml"
-
-menu:
-  main:
-    - identifier: posts
-      name: Bài viết
-      url: /posts/
-      weight: 10
-    - identifier: tags
-      name: Chủ đề
-      url: /tags/
-      weight: 20
-    - identifier: search
-      name: Tìm kiếm
-      url: /search/
-      weight: 30
-    - identifier: about
-      name: Giới thiệu
-      url: /about/
-      weight: 40
+enableGitInfo: false
 
 outputs:
-  home:
-    - HTML
-    - RSS
-    - JSON
+  home: [html]
+  page: [html]
+  section: [html, rss]
 
 markup:
+  highlight:
+    noClasses: false
   goldmark:
     renderer:
       unsafe: true
@@ -61,11 +20,53 @@ markup:
       passthrough:
         enable: true
         delimiters:
-          block:
-            - ['$$', '$$']
-            - ['\\[', '\\]']
-          inline:
-            - ['$', '$']
-            - ['\\(', '\\)']
+          block: [['\[', '\]'], ['$$', '$$']]
+          inline: [['\(', '\)'], ['$', '$']]
+
+menu:
+  main:
+    - name: Search
+      weight: 1
+      params:
+        type: search
+    - name: GitHub
+      weight: 2
+      url: "https://github.com/vmgiang"
+      params:
+        icon: github
+
+params:
+  description: "Notes on bioinformatics, genomics and machine learning by Vu Minh Giang."
+  externalLinkDecoration: false
+  navbar:
+    displayTitle: true
+    displayLogo: false
+    width: wide
+  theme:
+    default: system
+    displayToggle: true
+  footer:
+    enable: true
+    displayCopyright: true
+    displayPoweredBy: true
+    width: normal
+  displayUpdatedDate: false
+  dateFormat: "January 2, 2006"
+  search:
+    enable: true
+    type: flexsearch
+    flexsearch:
+      index: content
+      tokenize: forward
+  editURL:
+    enable: false
+  toc:
+    displayTags: false
   highlight:
-    noClasses: false
+    copy:
+      enable: true
+      display: hover
+  page:
+    width: normal
+  imageZoom:
+    enable: true

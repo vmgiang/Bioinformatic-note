@@ -1,11 +1,10 @@
 ---
-title: "Giới thiệu"
-url: /about/
-hidemeta: true
+title: "About"
+weight: 100
 ---
 
-Tôi là Vu Minh Giang, làm việc trong lĩnh vực bioinformatics và genomics.
+I am Vu Minh Giang, a bioinformatics scientist working on population-scale human genomics.
 
-Blog này là nơi tôi ghi lại những thứ mình học và làm: phương pháp phân tích, ghi chú kỹ thuật và các bài đọc.
+This site collects what I learn and work on: analysis methods, technical notes and reading notes, organised as a book in the sidebar.
 
 - GitHub: [vmgiang](https://github.com/vmgiang)

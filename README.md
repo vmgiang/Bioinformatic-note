@@ -1,11 +1,13 @@
 # Minh Giang — Notes
 
-Blog Hugo (theme PaperMod), đăng tự động lên GitHub Pages bằng GitHub Actions.
+Book-style notes site built with [Hugo](https://gohugo.io/) and the [Hextra](https://github.com/imfing/hextra) theme (MIT, vendored in `themes/hextra`), deployed to GitHub Pages by GitHub Actions on every push to `main`.
 
 ```bash
-pip install hugo            # hoặc cài Hugo extended theo hướng dẫn chính thức
-hugo new posts/ten-bai.md   # tạo bài mới
-hugo server -D              # xem thử ở localhost:1313
+hugo server     # preview at http://localhost:1313/vmgiang-bioinfo.github.io/
 ```
 
-Push lên `main` là site tự build và đăng. Theme PaperMod (MIT) được copy sẵn trong `themes/PaperMod`.
+- Each folder in `content/` is a section of the left sidebar; each Markdown file is a page. Order: `weight` in front matter.
+- Images: `assets/images/<section>/`, inserted with the `figure` shortcode.
+- Math: `$...$` inline, `$$...$$` display; rendered at build time.
+
+See `content/how-to-write.md` for details.
