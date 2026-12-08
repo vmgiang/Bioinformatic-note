@@ -2,11 +2,14 @@
 title: "13. Learning paths and running a core"
 linkTitle: "13. Learning paths"
 weight: 13
+math: true
 ---
 
 A curriculum from the command line to fine-mapping, the curated lists worth following, and what is known about running a bioinformatics core.
 
 ## 1. A curriculum, beginner to advanced
+
+{{< figure src="images/guide/g13_roadmap.png" caption="**Figure 13.1.** Five stages. Each depends on the one before it: statistics before any assay, one assay end to end before statistical genetics, and engineering last, when there is something worth scaling. draw.io diagram." >}}
 
 | Stage | What to learn | Material |
 |---|---|---|
@@ -17,6 +20,34 @@ A curriculum from the command line to fine-mapping, the curated lists worth foll
 | 5. Engineering | Workflow managers, containers, cloud, distributed computing | Nextflow training (updated for strict syntax), nf-core bytesize talks, Hail tutorials; [chapter 12](../pipelines/) |
 
 A rule that saves time at every stage: reproduce one published figure from its public data before building your own analysis.
+
+### 1.1 The statistics that actually recur
+
+Across the twelve preceding chapters the same handful of ideas does most of the work. If stage 2 feels open-ended, this is the finite list:
+
+| Idea | Where it appears |
+|---|---|
+| Counts and overdispersion (Poisson, negative binomial) | RNA-seq dispersion, ChIP-seq peaks, Hi-C contacts, pseudobulk |
+| Binomial sampling at a locus | Methylation levels, VAF and clonality, variant-calling power |
+| Multiple testing (Bonferroni, BH, FDR) | GWAS thresholds, differential expression, peak calling |
+| Linear and mixed models | Covariate adjustment, relatedness, batch |
+| Regularised regression | Epigenetic clocks, polygenic scores, deconvolution |
+| Dimension reduction (PCA) | Ancestry, batch structure, compartments (as an eigenvector) |
+| Bayesian posteriors | Fine-mapping credible sets, imputation, clonal clustering |
+
+> **Worked example: the one you will meet first.** Testing 1,000,000 SNPs at $\alpha = 0.05$ gives 50,000 false positives by chance. Bonferroni divides: $0.05/10^6 = 5 \times 10^{-8}$, the genome-wide threshold. Benjamini–Hochberg instead controls the expected *proportion* of false discoveries among the hits: sort p-values, find the largest $i$ with $p_{(i)} \le (i/m)\,q$. With $m = 20{,}000$ genes, $q = 0.05$ and the 400th smallest p-value equal to $9 \times 10^{-4}$, the threshold at that rank is $(400/20000) \times 0.05 = 10^{-3}$, so that gene and all 399 below it are called significant. The two procedures answer different questions, which is why one is used for GWAS and the other for expression.
+
+### 1.2 How long each stage takes
+
+Rough, and personal, but useful for planning: stage 1 a few weeks of daily use; stage 2 a few months, and it never really finishes; stage 3 one project; stage 4 one project plus the reading; stage 5 as needed, driven by a cohort that no longer fits on one machine. The common failure is skipping stage 2 and learning tool invocations instead — it works until the first result that needs defending.
+
+### 1.3 Habits worth forming early
+
+- Version control from the first script, not from the first paper.
+- One environment file (conda, container) per project, pinned.
+- Every number in a figure traceable to a command that produced it.
+- Write the methods paragraph while doing the analysis; what you cannot write down, you cannot defend.
+- Keep raw data read-only and derived data disposable.
 
 ## 2. Curated lists
 
@@ -34,6 +65,8 @@ A rule that saves time at every stage: reproduce one published figure from its p
 
 Dozmorov's own topic repositories ([Bioinformatics_notes](https://github.com/mdozmorov/Bioinformatics_notes) and the RNA-seq, scRNA-seq, ChIP-seq, methylation, scATAC-seq, SNP, Hi-C and cancer notes it links to) remain the largest single link collection on these topics.
 
+**How to read a curated list.** Check the last commit date before trusting a recommendation, prefer the tool's own documentation to the list's one-line description, and treat a benchmark paper as the better entry point when one exists: lists record what was popular when they were written.
+
 ## 3. Running a bioinformatics core
 
 Four short papers cover most of what is written on the subject:
@@ -50,4 +83,38 @@ In practice, a core that works has:
 3. A reporting template: MultiQC plus a methods paragraph generated from the pipeline's software versions.
 4. Cost recovery and a clear policy on authorship versus service.
 
+### 3.1 Why the intake form is the highest-value document
+
+Most unrescuable analyses were decided before sequencing. Three cases that recur:
+
+- **Confounded batch.** Cases on one flow cell, controls on another: the batch effect and the biology are the same variable, and no normalisation separates them. Randomise, or at least split each group across batches.
+- **Too few replicates.** For RNA-seq, three per group detects only large fold changes; the intake form should force the number and the expected effect size into the open.
+- **No matched normal, no PoN** for a tumour project, decided when the budget was set.
+
+> **Worked example: the capacity sum a core should be able to do in its head.** 30× WGS is about 90 Gb of sequence, roughly 60 GB as a compressed CRAM plus intermediates; a 300-sample cohort is therefore of order 20–30 TB with working space, and alignment alone is on the order of $300 \times 24 = 7{,}200$ CPU-hours. Knowing this before accepting a project is the difference between a queue and a crisis.
+
+### 3.2 Service versus collaboration
+
+The authorship policy exists because the same request ("just run the standard pipeline") becomes a collaboration the moment the analysis requires a judgement that affects the conclusions — choosing a model, deciding what to exclude, interpreting a result. Writing down where that line falls, in advance, prevents the argument that otherwise happens at submission.
+
 The [bioinfo-core.org](http://www.bioinfo-core.org) community wiki and the ABRF and ISCB core-facility groups are the peer networks.
+
+## 4. Exercises
+
+<details>
+<summary>1. 20,000 genes are tested; you want an FDR of 10%. The 1,000th smallest p-value is 4 × 10⁻³. Is it significant?</summary>
+
+The BH threshold at rank 1,000 is $(1000/20000) \times 0.10 = 5 \times 10^{-3}$. Since $4 \times 10^{-3} \le 5 \times 10^{-3}$, yes — and so is everything ranked above it.
+</details>
+
+<details>
+<summary>2. A collaborator sequenced all 12 cases in March and all 12 controls in September. What can you still do?</summary>
+
+Nothing that separates batch from group: the two are perfectly confounded. You can describe the data, and you can propose re-sequencing a balanced subset to estimate the batch effect. Say so plainly rather than adjusting for a variable that is the comparison.
+</details>
+
+<details>
+<summary>3. Why is "reproduce a published figure from public data" a better first project than a new analysis?</summary>
+
+It has a known answer, so every discrepancy is informative; it exercises the whole chain (download, process, analyse, plot); and it teaches how incompletely methods are usually described.
+</details>
