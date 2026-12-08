@@ -130,6 +130,36 @@ where $\ell$ is the **length scale**: the distance over which expression stays c
 
 Decision rules that follow: (i) always compute Moran's $I$ as a baseline, because it is cheap and competitive; (ii) for very large datasets (Xenium, Visium HD) use SPARK-X or Moran's $I$ first; (iii) when you want a model-based effect size for fewer than a few tens of thousands of locations, use nnSVG; (iv) because most methods are poorly calibrated, treat p-values as a ranking device and look at the top genes on the tissue image before believing the list.
 
+Both baselines are a few lines on a public Visium section. The example uses the 10x Genomics Visium mouse brain section `V1_Adult_Mouse_Brain` (2,688 spots, 18,078 genes, 15 annotated regions), as packaged by Squidpy ([Palla et al. 2022](https://doi.org/10.1038/s41592-021-01358-2)); Section 10.12 walks through the whole workflow. The Moran's $I$ call needs the spatial graph first, and with 1,000 genes and 100 permutations the p-values are resolved only to about 0.01, so rank by $I$ and not by p-value.
+
+```python
+# Dataset: 10x Genomics Visium V1_Adult_Mouse_Brain via squidpy.datasets.visium_hne_adata() (2,688 spots; already normalised and log-transformed)
+import squidpy as sq
+adata = sq.datasets.visium_hne_adata()
+sq.gr.spatial_neighbors(adata, coord_type="grid", n_neighs=6)            # Visium: hexagonal lattice, 6 neighbours
+genes = adata.var_names[adata.var.highly_variable].values[:1000]
+sq.gr.spatial_autocorr(adata, mode="moran", genes=genes, n_perms=100, n_jobs=1)
+adata.uns["moranI"].sort_values("I", ascending=False).head(5)[["I", "pval_z_sim_fdr_bh"]]
+```
+
+SpatialDE ([Svensson et al. 2018](https://doi.org/10.1038/nmeth.4636)) is no longer maintained and does not import under current SciPy (`scipy.misc.derivative` was removed), so it needs an old environment (here Python 3.11 with `numpy<1.27`, `scipy<1.12`, `pandas<2.1`, `anndata<0.10`, plus `patsy` and `statsmodels`, then `pip install SpatialDE`). The simplest route is to export a log-normalised expression table and the coordinates from the main environment and fit in the old one:
+
+```python
+# Dataset: the same Visium V1_Adult_Mouse_Brain section. Environment 1 (scanpy/squidpy) exports; environment 2 (old SciPy + SpatialDE) fits.
+# --- environment 1
+import pandas as pd
+genes = adata.var_names[adata.var.highly_variable][:100]
+adata[:, genes].to_df().to_csv("hne_expr.csv")
+pd.DataFrame(adata.obsm["spatial"], index=adata.obs_names, columns=["x", "y"]).to_csv("hne_xy.csv")
+# --- environment 2
+import pandas as pd, SpatialDE
+expr = pd.read_csv("hne_expr.csv", index_col=0); xy = pd.read_csv("hne_xy.csv", index_col=0)
+res = SpatialDE.run(xy.values, expr).sort_values("qval")                  # columns include g, l (length scale), FSV, pval, qval
+print((res.qval < 0.05).sum(), "of", len(res), "genes with q < 0.05")
+```
+
+For nnSVG ([Weber et al. 2023](https://doi.org/10.1038/s41467-023-39748-z)), the R implementation, see its Bioconductor vignette; it is not run here. In the run documented in Section 10.12, 887 of 1,000 highly variable genes had an FDR below 0.05 for Moran's $I$ and 88 of the first 100 for SpatialDE: on a section with strong anatomy, a significance threshold hardly selects anything, which is the practical meaning of the benchmark warning above.
+
 SVGs are not one thing. A review of 34 methods separates *overall* SVGs, *cell-type-specific* SVGs and *spatial-domain-marker* SVGs, and argues that each category should be benchmarked on its own ([Yan et al. 2025](https://doi.org/10.1038/s41467-025-56080-w)); a benchmark of six cell-type-specific methods has since appeared ([Yao et al. 2026](https://doi.org/10.1093/bib/bbag190)). Choose the category from the question before choosing the tool.
 
 > [!WARNING] Caution: SVGs are often just cell-type markers
@@ -165,6 +195,21 @@ sq.gr.co_occurrence(adata, cluster_key="cell_type")
 sq.pl.nhood_enrichment(adata, cluster_key="cell_type")
 ```
 
+Applied to the same Visium section with its 15 annotated regions (`cluster`), the two calls give a matrix of $z$-scores and a distance-resolved curve:
+
+```python
+# Dataset: 10x Genomics Visium V1_Adult_Mouse_Brain via squidpy (graph from the block in Section 10.4; 'cluster' = 15 annotated regions)
+import numpy as np, pandas as pd
+sq.gr.nhood_enrichment(adata, cluster_key="cluster", seed=0)
+cats = adata.obs.cluster.cat.categories
+z = pd.DataFrame(adata.uns["cluster_nhood_enrichment"]["zscore"], index=cats, columns=cats)
+print(z.where(~np.eye(len(z), dtype=bool)).stack().sort_values(ascending=False).head(3).round(1))   # strongest off-diagonal pairs
+sq.gr.co_occurrence(adata, cluster_key="cluster")
+adata.uns["cluster_co_occurrence"]["occ"].shape                  # (15, 15, 49): cluster x cluster x distance interval
+```
+
+The diagonal (a region next to itself) has $z$ between 36 and 81, the strongest off-diagonal pairs are Pyramidal_layer with Hippocampus ($z = 25.0$), Cortex_5 with Cortex_4 (14.5) and Hippocampus with Pyramidal_layer_dentate_gyrus (13.6): anatomical neighbours, as expected. Note that these are regions of one section, so the statement is about arrangement in that section, not about replicated biology.
+
 #### Point-pattern statistics for cell coordinates
 
 A set of cell positions is a **point pattern**, and spatial statistics has a vocabulary for it that predates sequencing. The reference model is **complete spatial randomness** (CSR): points fall independently and uniformly in the window, with no attraction or repulsion. Every statistic below asks "how far is the observed pattern from CSR?" and, because the CSR distribution is awkward to derive for real tissue shapes, usually answers by simulation.
@@ -192,6 +237,20 @@ where $A$ is the area of the window, $n$ the number of points and $d_{ij}$ the d
 Fig. 26 shows $L(r) - r$ for simulated random, clustered and regular patterns, with an envelope from random simulations.
 
 {{< figure src="images/sc-spatial/ripley.png" caption="**Fig. 26 | Ripley's *L* function separates clustered, random and regular arrangements of cells.** **a**, Three simulated patterns of 300 cells in a 1 × 1 mm window: complete spatial randomness (Poisson), clustered (Thomas process; 30 parent points, s.d. 25 µm) and regular (hard-core process; minimum distance 35 µm). **b**, *L*(*r*) − *r* for each pattern, estimated without edge correction; grey band, 2.5th–97.5th percentiles over 99 random patterns. Clustering lifts the curve above the band and regularity pushes it below at short distances; the slight downward drift of the random curve and the band at large *r* is the edge effect of the uncorrected estimator. Data are simulated." >}}
+
+Squidpy implements Ripley's statistics for each cluster label against random points in the convex hull of the data. The example uses the MERFISH data of the mouse hypothalamic preoptic region ([Moffitt et al. 2018](https://doi.org/10.1126/science.aau5324)) as packaged by Squidpy (73,655 cells, 161 genes, 12 tissue slices), restricted to one slice (Bregma $-9$, 6,185 cells). Check the units first: in this copy the coordinates are rescaled to a unit square, so `max_dist` is a fraction of the field of view and not micrometres (mistake 14 in Section [11]({{< relref "/sc-spatial/11-common-mistakes.md" >}})).
+
+```python
+# Dataset: Moffitt et al. 2018 MERFISH hypothalamus via squidpy.datasets.merfish() (Bregma -9 slice, 6,185 cells, coordinates in [0, 1])
+import squidpy as sq
+mf = sq.datasets.merfish()
+mf = mf[mf.obs.Bregma == -9.0].copy()
+sq.gr.ripley(mf, cluster_key="Cell_class", mode="L", n_simulations=50, max_dist=0.25, n_steps=50)
+res = mf.uns["Cell_class_ripley_L"]            # keys: L_stat (observed, per class), sims_stat (CSR simulations), bins, pvalues
+sq.pl.ripley(mf, cluster_key="Cell_class", mode="L")
+```
+
+The numbers Squidpy returns are on its own scale (under complete spatial randomness its $L$ is not equal to $r$ as in equation (6b)), so read each curve against the simulated band, not against the diagonal. The band is built from `n_observations=1000` random points whatever the size of the class, so it is a rough guide only; for a formal test, simulate with the class's own number of cells. At $r = 0.061$ the simulated band is $0.0096 \pm 0.0001$ (mean $\pm$ SD of 50 simulations); inhibitory neurons (2,530 cells) are at 0.029, excitatory neurons (1,087) at 0.012 and astrocytes (634) at 0.0064. Taken at face value, inhibitory neurons are clustered and astrocytes more evenly spread than random points. Because the tissue is not a homogeneous window (the third ventricle and the borders are empty), part of any "clustered" signal is the shape of the tissue, and the stratified comparison of Section [10.5]({{< relref "/sc-spatial/10-spatial-analysis.md#105-tissue-domains-and-niches" >}}) applies.
 
 **Neighbourhood enrichment** is the same idea at the level of graph edges instead of distances. Take the spatial graph and cell-type labels; count the edges between type A and type B; shuffle the labels over the cells many times (keeping the graph fixed) and recompute; then the z-score is $z = (O - \bar{E}) / s_E$, where $O$ is the observed count, and $\bar{E}$ and $s_E$ are the mean and standard deviation over permutations. Permuting the labels keeps cell-type frequencies and the graph structure fixed, so only the arrangement is tested.
 
@@ -246,6 +305,49 @@ rctd  <- create.RCTD(query, ref, max_cores = 8)
 rctd  <- run.RCTD(rctd, doublet_mode = "full")         # "doublet" for small units
 weights <- normalize_weights(rctd@results$weights)     # spot x cell type, rows sum to 1
 ```
+
+cell2location needs a matched reference and a GPU for realistic run times, so the code below follows the official tutorial and is **not executed here** (a CPU run of the 30,000-epoch spatial model is impractical). The pieces that can be checked without training were checked: the spatial sample downloads through `scanpy.datasets.visium_sge` (4,035 spots, 36,601 genes), and the reference file (552 MB) reads as 73,260 cells by 10,237 genes with 34 cell-type labels in `Subset`, batch in `Sample` and platform in `Method`.
+
+```python
+# Dataset: 10x Genomics Visium V1_Human_Lymph_Node (4,035 spots) + the integrated lymphoid-organ scRNA-seq reference of the cell2location paper
+# (73,260 cells, 34 cell types; lymph node, spleen and tonsil). Follows the cell2location tutorial. not executed here (GPU).
+import scanpy as sc, cell2location
+from cell2location.utils.filtering import filter_genes
+from cell2location.models import RegressionModel
+
+adata_ref = sc.read("sc.h5ad", backup_url="https://cell2location.cog.sanger.ac.uk/paper/integrated_lymphoid_organ_scrna/"
+                    "RegressionNBV4Torch_57covariates_73260cells_10237genes/sc.h5ad")         # 552 MB
+adata_ref.var["SYMBOL"] = adata_ref.var.index
+adata_ref.var.set_index("GeneID-2", drop=True, inplace=True); del adata_ref.raw             # gene IDs as the index, as in the tutorial
+adata_ref = adata_ref[:, filter_genes(adata_ref, cell_count_cutoff=5, cell_percentage_cutoff2=0.03, nonz_mean_cutoff=1.12)].copy()
+RegressionModel.setup_anndata(adata_ref, batch_key="Sample", labels_key="Subset", categorical_covariate_keys=["Method"])
+ref = RegressionModel(adata_ref)
+ref.train(max_epochs=250, accelerator="gpu")                                                  # estimates one expression signature per cell type
+adata_ref = ref.export_posterior(adata_ref, sample_kwargs={"num_samples": 1000, "batch_size": 2500, "accelerator": "gpu"})
+inf_aver = adata_ref.varm["means_per_cluster_mu_fg"][[f"means_per_cluster_mu_fg_{i}" for i in adata_ref.uns["mod"]["factor_names"]]].copy()
+inf_aver.columns = adata_ref.uns["mod"]["factor_names"]                                      # genes x cell types
+```
+
+```python
+# Same datasets, second step: map the signatures onto the spots. not executed here (GPU).
+import numpy as np
+adata_vis = sc.datasets.visium_sge(sample_id="V1_Human_Lymph_Node")
+adata_vis.obs["sample"] = list(adata_vis.uns["spatial"].keys())[0]
+adata_vis.var["SYMBOL"] = adata_vis.var_names
+adata_vis.var.set_index("gene_ids", drop=True, inplace=True)
+adata_vis = adata_vis[:, ~adata_vis.var["SYMBOL"].str.startswith("MT-").values].copy()       # drop mitochondrial genes
+shared = np.intersect1d(adata_vis.var_names, inf_aver.index)
+adata_vis, inf_aver = adata_vis[:, shared].copy(), inf_aver.loc[shared, :].copy()
+cell2location.models.Cell2location.setup_anndata(adata_vis, batch_key="sample")
+mod = cell2location.models.Cell2location(adata_vis, cell_state_df=inf_aver,
+                                         N_cells_per_location=30,   # prior: cells per spot (tissue dependent; from histology)
+                                         detection_alpha=20)        # within-experiment normalisation; try 20 and 200
+mod.train(max_epochs=30000, batch_size=None, train_size=1, accelerator="gpu")
+adata_vis = mod.export_posterior(adata_vis, sample_kwargs={"num_samples": 1000, "batch_size": mod.adata.n_obs, "accelerator": "gpu"})
+adata_vis.obsm["q05_cell_abundance_w_sf"]                      # spot x cell type: 5% posterior quantile of cell abundance
+```
+
+Two choices dominate the result, as the section above said: the reference (use the same tissue, and annotate at a resolution the spots can resolve) and `N_cells_per_location`, which should come from the histology and not from a default. Validate on one marker that the model did not use (for example, the spatial pattern of *MS4A1* against the abundance of B cells).
 
 ## 10.7 Integration with scRNA-seq and alignment of sections
 
@@ -354,3 +456,86 @@ Both types occupy the same region, so adjacency follows from the region and is n
 
 The variance of a patient mean is $0.038 + 1/2000 = 0.0385$; the SD is about 0.196, close to the 0.20 before, so with the same observed means $t$ is essentially unchanged (about 1.8, $p \approx 0.14$). Adding cells per patient reduces only the cell-sampling part (0.002 to 0.0005) and cannot shrink the between-patient variance; only more patients can. Sequencing or segmenting more cells is useful for resolving rare types, not for gaining power in a group comparison.
 </details>
+
+## 10.12 Try it on real data
+
+**Datasets.** Two public datasets, both packaged by Squidpy so that a single function call downloads them:
+
+- **10x Genomics Visium mouse brain, `V1_Adult_Mouse_Brain`** (the "Visium H&E" demonstration section): mouse, coronal section, 2,688 in-tissue spots by 18,078 genes, already normalised and log-transformed, with 15 annotated regions in `obs["cluster"]` (cortical layers, hippocampus, thalamus, hypothalamus, fibre tract and others). Download: 329 MB (`squidpy.datasets.visium_hne_adata()` caches it under `./data/anndata/`). The source files are on the 10x Genomics datasets page under the same name; the raw `filtered_feature_bc_matrix.h5` is 21 MB.
+- **Moffitt et al. 2018 MERFISH, hypothalamic preoptic region** ([DOI](https://doi.org/10.1126/science.aau5324)): mouse, 161 genes, 73,655 cells over 12 slices, from `squidpy.datasets.merfish()` (52 MB); the slice at Bregma $-9$ has 6,185 cells.
+
+**Environment and cost.** Tested with Python 3.13, scanpy 1.13.0, squidpy 1.8.4, anndata 0.14 on a shared 2-core CPU container with 8 GB RAM and no GPU. The Visium steps took about 6 minutes in total, dominated by Moran's $I$ for 1,000 genes with 100 permutations; the MERFISH steps took under 2 minutes; SpatialDE on 100 genes took 71 seconds.
+
+```bash
+python -m venv spatial && . spatial/bin/activate
+pip install scanpy squidpy igraph leidenalg        # tested: scanpy 1.13.0, squidpy 1.8.4
+python - <<'PY'
+import squidpy as sq
+a = sq.datasets.visium_hne_adata()                 # 329 MB download on first call
+print(a.shape, a.obs.cluster.nunique())            # expected: (2688, 18078) 15
+PY
+```
+
+**Step 1: spatial autocorrelation, and whether it only repeats the markers.**
+
+```python
+import scanpy as sc, squidpy as sq
+adata = sq.datasets.visium_hne_adata()
+sq.gr.spatial_neighbors(adata, coord_type="grid", n_neighs=6)
+genes = adata.var_names[adata.var.highly_variable].values[:1000]
+sq.gr.spatial_autocorr(adata, mode="moran", genes=genes, n_perms=100, n_jobs=1)
+moran = adata.uns["moranI"]
+print(moran.sort_values("I", ascending=False).head(5)[["I", "pval_z_sim_fdr_bh"]])
+print((moran.pval_z_sim_fdr_bh < 0.05).sum(), "of", len(moran), "genes with FDR < 0.05")
+
+svg = set(moran.sort_values("I", ascending=False).index[:100])                # top 100 by Moran's I
+markers = set()
+for g in adata.uns["rank_genes_groups"]["names"].dtype.names:                # the dataset ships with per-region marker tests
+    markers |= set(sc.get.rank_genes_groups_df(adata, group=g).names.head(20))
+print(len(svg & markers), "of the top 100 Moran genes are also top-20 markers of a region")
+```
+
+**Step 2: neighbourhood enrichment and co-occurrence** (the block in Section 10.5, same object). **Step 3: stability of unsupervised domains**:
+
+```python
+from sklearn.metrics import adjusted_rand_score as ari
+lab = {}
+for res in (0.6, 1.0):
+    for seed in (0, 1):
+        sc.tl.leiden(adata, resolution=res, random_state=seed, key_added=f"l{res}_{seed}", flavor="igraph", n_iterations=2, directed=False)
+        lab[(res, seed)] = adata.obs[f"l{res}_{seed}"]
+print({k: v.nunique() for k, v in lab.items()})
+print("seed 0 vs 1 at resolution 0.6:", round(ari(lab[(0.6, 0)], lab[(0.6, 1)]), 2))
+print("resolution 0.6 vs 1.0        :", round(ari(lab[(0.6, 0)], lab[(1.0, 0)]), 2))
+print("0.6 vs the curated 'cluster'  :", round(ari(lab[(0.6, 0)], adata.obs.cluster), 2))
+```
+
+**Step 4: Ripley's $L$ on MERFISH** (the block in Section 10.5), and **step 5: SpatialDE** (the block in Section 10.4, in the old environment).
+
+**What you should see (December 2026 run).**
+
+| Check | Expected result |
+|---|---|
+| Object | 2,688 spots × 18,078 genes, 15 regions |
+| Top Moran's $I$ genes | *Olfm1* 0.76, *Plp1* 0.75, *Itpka* 0.73, *Snap25* 0.72, *Nnat* 0.71 |
+| Genes with FDR < 0.05 (of 1,000) | 887 |
+| Top-100 Moran genes that are also top-20 region markers | 32 |
+| Neighbourhood enrichment $z$, diagonal | 36 to 81 |
+| Largest off-diagonal $z$ | Pyramidal_layer with Hippocampus 25.0 |
+| Leiden clusters at resolution 0.6 / 1.0 | 15 or 16 / 20 or 22 |
+| ARI, seed 0 vs 1 at 0.6; 0.6 vs 1.0; 0.6 vs curated | 0.91; 0.86; 0.94 |
+| SpatialDE (first 100 highly variable genes) | 88 with $q < 0.05$ |
+
+Two sanity checks follow from the table. First, if most of the 1,000 genes are "significant", the p-value is not informative on this section and only the ranking by $I$ carries information. Second, about a third of the top-100 spatial genes are markers of an annotated region, which is the situation described in the caution of Section 10.4: the SVG list partly restates the region markers. The Leiden stability is high here because the tissue has strong, smooth anatomy, and the same check on a less structured tumour section would be less forgiving.
+
+## 10.13 Public datasets for spatial analysis
+
+| Dataset | Accession or source | What it is | Size | Good for |
+|---|---|---|---|---|
+| Visium mouse brain, coronal | 10x Genomics `V1_Adult_Mouse_Brain`; Squidpy `visium_hne_adata()` | Mouse, 2,688 spots, 15 annotated regions | 329 MB (processed); 21 MB (raw filtered matrix) | SVGs, Moran's $I$, neighbourhood enrichment, domains |
+| Visium human lymph node | 10x Genomics `V1_Human_Lymph_Node`; `scanpy.datasets.visium_sge` | Human, 4,035 spots by 36,601 genes | 31 MB matrix plus 8 MB spatial files | Deconvolution (cell2location tutorial sample) |
+| Lymphoid-organ scRNA-seq reference | cell2location paper reference, `RegressionNBV4Torch_57covariates_73260cells_10237genes/sc.h5ad` | 73,260 cells, 34 cell types, lymph node, spleen and tonsil | 552 MB | Matched reference for the lymph node section |
+| MERFISH hypothalamic preoptic region | [Moffitt et al. 2018](https://doi.org/10.1126/science.aau5324); Squidpy `merfish()` | Mouse, 161 genes, 73,655 cells over 12 slices (coordinates rescaled to a unit square in this copy) | 52 MB | Ripley's statistics, co-occurrence, point patterns |
+| Xenium human breast cancer, FFPE | 10x Genomics `Xenium_FFPE_Human_Breast_Cancer_Rep1` ([Janesick et al. 2023](https://doi.org/10.1038/s41467-023-43458-x)) | Human tumour, in situ imaging with a targeted gene panel | 9.9 GB (full output bundle) | Segmentation checks, cell-level niches |
+
+The Xenium bundle size comes from the file header of the 10x download link; that sample was not downloaded or analysed in the December 2026 session. The other rows were downloaded and run.

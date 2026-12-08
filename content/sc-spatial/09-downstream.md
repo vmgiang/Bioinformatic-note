@@ -43,6 +43,28 @@ pb = sc.get.aggregate(adata, by=["donor", "cell_type"], func="sum", layer="count
 # res <- edgeR::topTags(edgeR::glmQLFTest(fit, coef = "conditiondisease"), n = Inf)
 ```
 
+The same test in pure Python uses PyDESeq2 ([Muzellec et al. 2023](https://doi.org/10.1093/bioinformatics/btad547)), a port of the DESeq2 negative binomial model. The example uses CD14+ monocytes from the interferon-β stimulation experiment of [Kang et al. 2018](https://doi.org/10.1038/nbt.4042) (GEO GSE96583, 8 donors, each with an unstimulated and a stimulated sample; `adata` is built in Section 9.12, step A1). Because every donor contributes both conditions, donor enters the design as a blocking factor: this is the paired analysis.
+
+```python
+# Dataset: Kang et al. 2018 PBMC +/- IFN-beta, GEO GSE96583 batch 2 (adata from Section 9.12 step A1), CD14+ monocytes only
+import pandas as pd, scanpy as sc
+from pydeseq2.dds import DeseqDataSet
+from pydeseq2.ds import DeseqStats
+
+sub = adata[adata.obs.cell_type == "CD14+ Monocytes"]
+pb = sc.get.aggregate(sub, by=["donor", "condition"], func="sum", layer="counts")       # 16 pseudobulks = 8 donors x 2 conditions
+counts = pd.DataFrame(pb.layers["sum"], index=pb.obs_names, columns=pb.var_names).round().astype(int)
+counts = counts.loc[:, (counts >= 10).sum(axis=0) >= 4]                                   # keep genes with >= 10 counts in >= 4 samples
+dds = DeseqDataSet(counts=counts, metadata=pb.obs[["donor", "condition"]], design="~ donor + condition")
+dds.deseq2()
+ds = DeseqStats(dds, contrast=["condition", "stim", "ctrl"]); ds.summary()
+res = ds.results_df.sort_values("padj")
+print((res.padj < 0.05).sum(), "of", len(res), "genes at FDR 5%")
+```
+
+In the run described in Section 9.12 this gave 2,841 genes of 4,914 tested at FDR 5% (the interferon response is strong and affects most expressed genes), with *CCL8*, *ISG20* and *IL1RN* among the most significant. The point of the method shows when there is no true difference: the null experiment in Section 9.12 (step A3) gives 75 false positives for the cell-level Wilcoxon test and none for the pseudobulk model.
+
+
 > [!TIP] Bridge from statistical genetics: the same mistake under another name
 >
 > Pseudoreplication is a sibling of ignoring relatedness in GWAS: treating correlated observations as independent underestimates the variance of estimates and inflates test statistics. The two remedies are also parallel: aggregate to the independent unit (pseudobulk, like family-level analysis) or model the correlation with a random effect (a mixed model, like an LMM with a kinship matrix). And as in GWAS, after testing thousands of genes across many cell types, correct for multiple testing across all of them.
@@ -79,6 +101,34 @@ Consequence: a compositional test can only say "A increased relative to B and C"
 - **scCODA**: Dirichlet-multinomial model with a reference type; reports credible effects with a false-discovery control; slower on many types, and sensitive to the reference choice (try several and check that conclusions agree).
 - **Milo**: use when the change is *within* a cluster (for example only the activated tail of a T-cell cluster expands) or when cluster boundaries are arbitrary. Neighbourhood tests are corrected with a spatial FDR that accounts for overlap.
 - Always show per-donor proportions as points, not only the model output. A significant result driven by one donor is a donor effect, not a condition effect.
+
+Both a propeller-style test and scCODA take a few lines. The example again uses the Kang et al. 2018 PBMC data (8 donors, control and stimulated; Section 9.12, step A1). Interferon stimulation is not expected to change cell-type composition much, so this is a realistic negative control: a good method should report little.
+
+```python
+# Dataset: Kang et al. 2018 PBMC +/- IFN-beta (GEO GSE96583 batch 2); adata from Section 9.12 step A1; 16 samples = 8 donors x 2 conditions
+import numpy as np, pandas as pd, pertpy as pt
+from scipy import stats
+adata.obs["sample"] = adata.obs.donor.astype(str) + "_" + adata.obs.condition.astype(str)
+
+# (a) propeller-style: logit of per-sample proportions, paired t-test across donors
+cnt = pd.crosstab(adata.obs["sample"], adata.obs.cell_type)
+prop = cnt.div(cnt.sum(axis=1), axis=0); eps = 0.5 / cnt.sum(axis=1).values[:, None]
+logit = np.log((prop + eps) / (1 - prop + eps))
+donors = sorted(adata.obs.donor.unique())
+for ct in logit.columns:
+    t = stats.ttest_rel(logit.loc[[f"{d}_stim" for d in donors], ct], logit.loc[[f"{d}_ctrl" for d in donors], ct])
+    print(f"{ct:18s} paired p = {t.pvalue:.3f}")
+
+# (b) scCODA through pertpy (Dirichlet-multinomial, reference cell type chosen automatically, NUTS sampling)
+sccoda = pt.tl.Sccoda()
+mdata = sccoda.load(adata, type="cell_level", generate_sample_level=True, cell_type_identifier="cell_type",
+                    sample_identifier="sample", covariate_obs=["condition"])
+mdata = sccoda.prepare(mdata, formula="condition", reference_cell_type="automatic")
+sccoda.run_nuts(mdata, rng_key=0)
+print(sccoda.credible_effects(mdata))
+```
+
+The R equivalent of (a) is the `propeller()` function of the speckle package (`propeller(clusters = cell_type, sample = sample, group = condition)`, with the three vectors taken from the cell metadata; not executed here, and a paired analysis needs a design that includes donor). In the run of Section 9.12 the mean proportion of CD8 T cells fell from 8.5% to 7.7% (paired $p = 0.016$) and that of CD14+ monocytes from 24.5% to 22.5% ($p = 0.036$); neither survives a correction for the 8 tests, and scCODA reported no credible effect for any cell type, with Dendritic cells chosen as the reference. Note that scCODA's reference selection and its sampling are stochastic: fix `rng_key`, and repeat with another reference before believing either a positive or a negative result.
 
 ## 9.3 Annotation: naming clusters
 
@@ -118,6 +168,18 @@ When several samples are combined, cells often separate by sample or batch inste
 - **Harmony** ([Korsunsky et al. 2019](https://doi.org/10.1038/s41592-019-0619-0)): works entirely in PCA space and iterates two steps. Step one soft-clusters the cells (each cell belongs to several clusters with weights), with a penalty that makes each cluster contain cells from every batch. Step two, within each cluster, estimates each batch's offset from the cluster centre and subtracts it from the cells' coordinates in proportion to their membership weights. The steps repeat until convergence. It is fast, has few parameters, and is a sensible default.
 - **LIGER** (non-negative matrix factorisation with shared and dataset-specific factors), **Scanorama**, and **BBKNN** (which corrects only the kNN graph).
 
+Harmony and Scanorama are one call each in scanpy, starting from a PCA of the batch-pooled data. Both write a new embedding to `obsm`, so the uncorrected PCA and the corrected one can be compared side by side. The example uses the heart cell atlas subsample distributed with scvi-tools (18,641 cells from 14 donors, collected as four sources: nuclei from two centres, CD45-sorted cells and whole cells; [Litviňuková et al. 2020](https://doi.org/10.1038/s41586-020-2797-4)); the full script with scores is in Section 9.12, step B.
+
+```python
+# Dataset: heart cell atlas subsample via scvi.data.heart_cell_atlas_subsampled() (Litvinukova et al. 2020; 18,641 cells, batch = adata.obs["cell_source"])
+import numpy as np, scanpy as sc
+adata = adata[np.argsort(adata.obs.cell_source.astype(str).values, kind="stable")].copy()   # Scanorama needs the batches contiguous
+sc.pp.pca(adata, n_comps=30)
+sc.external.pp.harmony_integrate(adata, "cell_source", basis="X_pca", adjusted_basis="X_harmony")
+sc.external.pp.scanorama_integrate(adata, "cell_source", basis="X_pca", adjusted_basis="X_scanorama")
+sc.pp.neighbors(adata, use_rep="X_harmony")        # then sc.tl.leiden / sc.tl.umap on the corrected graph
+```
+
 Evaluating integration requires two opposing groups of metrics: batch mixing and conservation of biology. The scIB benchmark used both ([Luecken et al. 2022](https://doi.org/10.1038/s41592-021-01336-8)): the first group includes kBET, iLISI and graph connectivity; the second includes ARI/NMI against cell-type labels, cLISI and trajectory conservation. Its conclusion was that no method wins everywhere: scANVI, Scanorama and scVI did well on complex tasks with many batches, Harmony on simpler ones.
 
 > [!NOTE] Worked example: LISI measures batch mixing
@@ -154,6 +216,25 @@ The first term rewards reconstructing the counts; the second keeps the encoder's
 
 The same template is extended across tasks in the **scvi-tools** library ([Gayoso et al. 2022](https://doi.org/10.1038/s41587-021-01206-w)): **scANVI** adds cell-type labels for semi-supervised annotation ([Xu et al. 2021](https://doi.org/10.15252/msb.20209620)); **totalVI** models RNA and CITE-seq proteins jointly ([Gayoso et al. 2021](https://doi.org/10.1038/s41592-020-01050-x)); **scArches** maps new data onto a trained reference by fine-tuning only small batch-specific weights ([Lotfollahi et al. 2022](https://doi.org/10.1038/s41587-021-01001-7)); and **DestVI** deconvolves spatial spots. Two cautions remain. Deep models are not automatically better: on simple tasks a well-tuned PCA plus Harmony often matches them. And imputed or "denoised" expression values carry the model's correlation structure, which can create false gene–gene correlations if used as data ([Andrews & Hemberg 2018](https://doi.org/10.12688/f1000research.16613.2)).
 
+In scvi-tools the model above is two lines and the semi-supervised variant adds one. The labels column holds the cell type for the reference cells and the string `"Unknown"` for the cells to be annotated; the layer holds raw counts, because the likelihood is negative binomial. The example hides the labels of one whole source (the 1,753 whole-cell Sanger samples) and asks the model to recover them, which is a direct test of label transfer across a technology shift (cells against nuclei) with ground truth.
+
+```python
+# Dataset: heart cell atlas subsample via scvi.data.heart_cell_atlas_subsampled() (Litvinukova et al. 2020); 1,200 highly variable genes, raw counts in adata.layers["counts"]
+import scvi
+scvi.model.SCVI.setup_anndata(adata, layer="counts", batch_key="cell_source")
+vae = scvi.model.SCVI(adata, n_latent=30, n_layers=2)
+vae.train(max_epochs=20, batch_size=512)                       # CPU-sized; the scvi-tools default (a few hundred epochs for 20k cells) is better on a GPU
+adata.obsm["X_scVI"] = vae.get_latent_representation()         # batch-corrected embedding for neighbours / UMAP
+
+adata.obs["labels_masked"] = adata.obs.cell_type.astype(str)
+adata.obs.loc[adata.obs.cell_source == "Sanger-Cells", "labels_masked"] = "Unknown"
+lvae = scvi.model.SCANVI.from_scvi_model(vae, labels_key="labels_masked", unlabeled_category="Unknown")
+lvae.train(max_epochs=10, n_samples_per_label=100, batch_size=512)
+adata.obs["scanvi_pred"] = lvae.predict()                      # lvae.predict(soft=True) gives per-cell label probabilities
+```
+
+For differential expression the same model offers `vae.differential_expression(groupby="cell_type", group1="Fibroblast", group2="Endothelial")`, which tests on the decoded expression with batch accounted for; as in the caution above, use it for exploration and use pseudobulk for the inferential claim across donors.
+
 ## 9.6 Trajectories and RNA velocity
 
 **Pseudotime.** When cells lie along a continuous process (differentiation, activation), they can be ordered along an axis called pseudotime, which measures progress through the process, not real time. **Monocle** ([Trapnell et al. 2014](https://doi.org/10.1038/nbt.2859)) started this line of work; **Slingshot** fits curves through clusters; **DPT** and **Palantir** use diffusion on the graph; **PAGA** summarises connectivity between clusters. Every method needs the user to specify a root, and every method assumes that similarity of expression reflects developmental relationship, an assumption that does not always hold.
@@ -186,11 +267,47 @@ Two critiques are worth reading. [Bergen et al. 2021](https://doi.org/10.15252/m
 
 {{< figure src="images/sc-spatial/trajectory-choice.png" caption="**Fig. 23 | Choosing a trajectory analysis.** A decision path built from the assumptions discussed in this section: check that cells form a continuous path, use real time points when they exist, choose a method by the topology seen in the PAGA or cluster graph (performance depends on topology; Saelens et al. 2019), and use RNA velocity to orient the path only when its assumptions plausibly hold. Schematic." >}}
 
+Both tools are available with built-in public data. The example uses the pancreatic endocrinogenesis dataset (mouse E15.5 pancreas, 3,696 cells with spliced and unspliced counts; [Bastidas-Ponce et al. 2019](https://doi.org/10.1242/dev.173849), GEO GSE132188), which `scv.datasets.pancreas()` downloads (52 MB). The dentate gyrus dataset of [Hochgerner et al. 2018](https://doi.org/10.1038/s41593-017-0056-2) (GEO GSE95315; `scv.datasets.dentategyrus()`) has a branching structure and is the harder test.
+
+```python
+# Dataset: mouse pancreas endocrinogenesis E15.5, GEO GSE132188, via scvelo.datasets.pancreas() (3,696 cells)
+import scvelo as scv, scanpy as sc, cellrank as cr
+adata = scv.datasets.pancreas()
+scv.pp.filter_and_normalize(adata, min_shared_counts=20)       # scVelo 0.3.4: no n_top_genes argument any more
+sc.pp.log1p(adata); sc.pp.highly_variable_genes(adata, n_top_genes=2000, subset=True)
+scv.pp.moments(adata, n_pcs=30, n_neighbors=30)
+scv.tl.velocity(adata)                                          # steady-state / stochastic model: seconds
+scv.tl.velocity_graph(adata)
+
+vk = cr.kernels.VelocityKernel(adata).compute_transition_matrix()      # CellRank: velocity-based transitions ...
+ck = cr.kernels.ConnectivityKernel(adata).compute_transition_matrix()  # ... plus transcriptome similarity
+g = cr.estimators.GPCCA(0.8 * vk + 0.2 * ck)
+g.fit(cluster_key="clusters", n_states=8)
+g.predict_terminal_states(); g.compute_fate_probabilities()
+```
+
+The dynamical model (`scv.tl.recover_dynamics(adata)` followed by `scv.tl.velocity(adata, mode="dynamical")` and `scv.tl.latent_time(adata)`) is the one recommended above but is much slower: about 29 minutes on one shared CPU core for 2,000 genes (Section 9.12, step C). Fit scores (`adata.var.fit_likelihood`) show how many genes the dynamical model could fit.
+
 ## 9.7 Regulatory networks, cell–cell communication and copy number
 
 **Gene regulatory networks.** **SCENIC** ([Aibar et al. 2017](https://doi.org/10.1038/nmeth.4463)) works in three steps: find genes co-expressed with each transcription factor; keep those with the factor's binding motif in their regulatory region (a **regulon**); and score each regulon's activity in each cell. The motif filter is what distinguishes it from a plain correlation analysis. Its successor **SCENIC+** ([González-Blas et al. 2023](https://doi.org/10.1038/s41592-023-01938-4)) requires paired or integrated scRNA-seq and scATAC-seq: it identifies enhancers from accessibility, links them to target genes, and builds enhancer-driven regulons, so the regulon is supported by chromatin evidence in addition to a motif. Pitfalls: motif databases cover only part of the transcription factors and give the same motif to many family members, so a regulon named for one factor may be driven by a paralogue; regulons are inferred by co-expression, so they can reflect cell-type identity rather than regulation; results vary between runs of the stochastic co-expression step, so check stability across seeds.
 
 **Cell–cell communication.** Given a database of ligand–receptor pairs, these tools ask whether cluster A expresses a ligand and cluster B its receptor more than expected by chance. **CellPhoneDB** ([Efremova et al. 2020](https://doi.org/10.1038/s41596-020-0292-x)) uses a permutation test on cluster labels; **CellChat** ([Jin et al. 2021](https://doi.org/10.1038/s41467-021-21246-9)) models the interaction by mass action and aggregates by pathway; **NicheNet** ([Browaeys et al. 2020](https://doi.org/10.1038/s41592-019-0667-5)) goes a step further and asks which ligands best explain the target genes changing in the receiving cells; **LIANA** ([Dimitrov et al. 2022](https://doi.org/10.1038/s41467-022-30755-0)) runs several methods and takes a consensus. **LIANA** wraps CellPhoneDB, CellChat, NATMI, Connectome and others in one interface and combines their rankings into a consensus; use it because different methods give different top interactions on the same data, and an interaction ranked highly by several is more trustworthy. Check (1) that the ligand–receptor resource includes multimeric complexes, (2) the minimum fraction of cells expressing each gene (typically 10%), and (3) that rare cell types are not dropped by a cell-count filter. With multi-sample data, compare conditions on pseudobulk expression per donor rather than treating cells as replicates. Three shared limitations: mRNA is not protein; expression of a ligand and its receptor does not prove signalling; and scRNA-seq does not know whether the two cells are near each other. The last limitation is why spatially constrained methods exist (Section [10.8]({{< relref "/sc-spatial/10-spatial-analysis.md#108-spatially-constrained-communication-and-comparisons-between-conditions" >}})).
+
+LIANA runs a consensus of methods through one call. The example uses the unstimulated PBMCs of the Kang et al. 2018 experiment (Section 9.12, step A1): 8 donors, about 14,000 cells, 8 cell types, with the `consensus` ligand–receptor resource and the 10% expression threshold recommended above. Because this is a single-sample score, it describes the pooled donors; for a condition comparison use per-donor pseudobulk, as noted.
+
+```python
+# Dataset: Kang et al. 2018 PBMC, GEO GSE96583 batch 2, control cells only (adata from Section 9.12 step A1)
+import scanpy as sc, liana as li
+ctrl = adata[adata.obs.condition == "ctrl"].copy()
+sc.pp.normalize_total(ctrl, target_sum=1e4); sc.pp.log1p(ctrl)
+li.mt.cellphonedb(ctrl, groupby="cell_type", resource_name="consensus", expr_prop=0.1, use_raw=False,
+                  n_perms=100, verbose=False, key_added="cpdb_res")            # permutation test, as in CellPhoneDB
+li.mt.rank_aggregate(ctrl, groupby="cell_type", resource_name="consensus", expr_prop=0.1, use_raw=False,
+                     n_perms=100, verbose=False)                               # consensus of several methods -> ctrl.uns["liana_res"]
+top = ctrl.uns["liana_res"].sort_values("specificity_rank").head(5)
+print(top[["source", "target", "ligand_complex", "receptor_complex", "magnitude_rank", "specificity_rank"]].to_string(index=False))
+```
 
 **Copy number from expression.** In tumours, malignant cells often carry large chromosomal gains or losses. **inferCNV** and **CopyKAT** compute moving averages of expression along chromosomes relative to normal reference cells: a long stretch of uniformly lower expression suggests a deletion. This is the usual way to separate malignant cells from normal epithelium. Assumptions and pitfalls: a set of cells that are truly diploid must be supplied as reference (immune and stromal cells of the same sample are the usual choice; without them the baseline is guessed); expression only reflects dosage for genes that are expressed, so gene-poor regions are blind; segments shorter than a few megabases are not resolved; whole-genome-doubling and balanced copy-neutral changes are invisible to an expression average; and cell-type expression programmes can mimic gains, for example a lineage-specific gene cluster on a chromosome arm. **CopyKAT** ([Gao et al. 2021](https://doi.org/10.1038/s41587-020-00795-2)) selects confident diploid cells automatically and clusters cells into aneuploid and diploid; **inferCNV** needs the user to give the reference group explicitly. Validate with an orthogonal measure, such as allelic imbalance (Numbat below) or bulk or DNA copy number from the same tumour.
 
@@ -271,3 +388,173 @@ The margin is $0.46 - 0.41 = 0.05$. The top probability 0.46 is below 0.5, so th
 
 Additive prediction: (1.5, -0.5, 0.5, 0.5). Squared errors: 0.25, 0.25, 0, 0.25, mean 0.1875, RMSE $\sqrt{0.1875} = 0.433$. No-change prediction: squared errors 4, 1, 0.25, 0, mean 1.3125, RMSE 1.146. The first, second and fourth genes differ from the additive value and are candidate interactions; gene three agrees with it.
 </details>
+
+## 9.12 Try it on real data
+
+Three public datasets cover the main workflows of this section. Every block in Sections 9.1 to 9.7 runs on one of them, and the steps below build the inputs, add the checks, and give the numbers a December 2026 run produced.
+
+**Environment and cost.** Tested on a shared Linux container with 2 CPU cores, 8 GB RAM and no GPU. Datasets A and B ran in Python 3.13 with scanpy 1.13.0, anndata 0.14, pydeseq2 0.7.0, pertpy 1.5.2 (JAX backend), liana 2.1.2, scvi-tools 1.5.3, harmonypy 2.1.0 and scanorama 1.7.4. Dataset C ran in Python 3.12 with scanpy 1.12.6, scvelo 0.3.4, cellrank 2.4.0 and pandas 2.3.3, because scVelo 0.3.4 does not run with pandas 3.
+
+```bash
+python3 -m venv sc && . sc/bin/activate
+pip install scanpy pydeseq2 "pertpy[jax]" liana scvi-tools harmonypy scanorama igraph leidenalg   # scvi-tools pulls in PyTorch (several GB)
+deactivate; python3.12 -m venv vel && . vel/bin/activate
+pip install scvelo cellrank "pandas<3"                                                              # separate environment for dataset C
+```
+
+### Dataset A: PBMCs with and without interferon-β (Kang et al. 2018)
+
+GEO series **GSE96583**: human PBMCs from 8 donors pooled in one run and assigned back to donors by genotype (demuxlet), half of each sample stimulated with interferon-β for 6 hours ([Kang et al. 2018](https://doi.org/10.1038/nbt.4042)). The batch-2 libraries used here (`GSM2560248` control, `GSM2560249` stimulated) hold 29,065 droplets, of which 24,679 are singlets after the authors' annotation; the download is the 73 MB `GSE96583_RAW.tar` plus two small tables. Eight donors with a paired design make it the smallest dataset on which pseudobulk, differential abundance and communication analysis can all be shown properly.
+
+**Step A1: download and build the AnnData object.**
+
+```bash
+mkdir -p kang && cd kang
+B=https://ftp.ncbi.nlm.nih.gov/geo/series/GSE96nnn/GSE96583/suppl
+curl -O $B/GSE96583_RAW.tar -O $B/GSE96583_batch2.genes.tsv.gz -O $B/GSE96583_batch2.total.tsne.df.tsv.gz
+cd ..
+```
+
+```python
+import tarfile, gzip, io
+import pandas as pd, anndata as ad, scipy.io
+
+tar = tarfile.open("kang/GSE96583_RAW.tar")
+read = lambda name: gzip.decompress(tar.extractfile(name).read())
+genes = pd.read_csv("kang/GSE96583_batch2.genes.tsv.gz", sep="\t", header=None)           # Ensembl ID, symbol
+meta = pd.read_csv("kang/GSE96583_batch2.total.tsne.df.tsv.gz", sep="\t")                  # index = barcode; ind = donor, stim, cell, multiplets
+parts, seen = [], set()
+for gsm, mtx, cond in [("GSM2560248", "GSM2560248_2.1.mtx.gz", "ctrl"), ("GSM2560249", "GSM2560249_2.2.mtx.gz", "stim")]:
+    X = scipy.io.mmread(io.BytesIO(read(mtx))).T.tocsr().astype("float32")
+    bc = read(f"{gsm}_barcodes.tsv.gz").decode().split()
+    bc = [b + "1" if b in seen else b for b in bc]       # the authors' table renames 313 barcodes shared by both libraries: XXX-1 -> XXX-11
+    seen.update(bc)
+    a = ad.AnnData(X=X, obs=pd.DataFrame(index=bc)); a.var_names = genes[1].values; a.var_names_make_unique()
+    parts.append(a)
+adata = ad.concat(parts, join="inner")
+adata = adata[adata.obs_names.isin(meta.index)].copy()
+adata.obs = meta.loc[adata.obs_names, ["ind", "stim", "cell", "multiplets"]].astype(str)
+adata.obs.columns = ["donor", "condition", "cell_type", "multiplets"]
+adata = adata[adata.obs.multiplets == "singlet"].copy()                                    # drop demuxlet doublets
+adata.layers["counts"] = adata.X.copy()
+adata.write_h5ad("kang.h5ad"); print(adata.shape)
+```
+
+Expected: `(24679, 35635)`; per donor and condition between 461 (donor 1039, control) and 2,738 (donor 1015, control) cells. The cell types are in `cell_type`: CD4 T cells (10,389), CD14+ monocytes (5,385), B cells (2,573), CD8 T cells (2,042), NK cells (1,993), FCGR3A+ monocytes (1,599), dendritic cells (432) and megakaryocytes (260). Without the barcode fix, the 313 repeated barcodes silently receive the control labels, which is a quiet way to put wrong metadata on 1% of cells.
+
+**Step A2: pseudobulk differential expression** is the block of Section 9.1. Runtime: about 2 minutes for 16 pseudobulks and 4,914 genes. Expected: 2,841 genes at FDR 5%, and the cell-level Wilcoxon test on the same cells calls 1,550 genes (of 35,635 tested).
+
+**Step A3: the null experiment.** The decisive test of a differential-expression method is a comparison in which nothing differs. Split the 8 unstimulated donors arbitrarily into two groups of four and test CD14+ monocytes both ways:
+
+```python
+import numpy as np, pandas as pd, scanpy as sc
+from pydeseq2.dds import DeseqDataSet
+from pydeseq2.ds import DeseqStats
+
+sub = adata[(adata.obs.cell_type == "CD14+ Monocytes") & (adata.obs.condition == "ctrl")].copy()
+donors = sorted(sub.obs.donor.unique())
+sub.obs["fake"] = np.where(sub.obs.donor.isin(donors[::2]), "A", "B")        # arbitrary 4 vs 4 split: no true difference exists
+pb = sc.get.aggregate(sub, by=["donor", "fake"], func="sum", layer="counts")   # pseudobulk first (layers["counts"] is untouched below)
+sc.pp.normalize_total(sub, target_sum=1e4); sc.pp.log1p(sub)                   # cell-level test on normalised values
+sc.tl.rank_genes_groups(sub, "fake", groups=["B"], reference="A", method="wilcoxon")
+r = sc.get.rank_genes_groups_df(sub, "B")
+print("cell-level Wilcoxon, FDR < 0.05:", (r.pvals_adj < 0.05).sum(), "of", len(r))
+
+counts = pd.DataFrame(pb.layers["sum"], index=pb.obs_names, columns=pb.var_names).round().astype(int)
+counts = counts.loc[:, (counts >= 10).sum(axis=0) >= 4]
+dds = DeseqDataSet(counts=counts, metadata=pb.obs[["donor", "fake"]], design="~ fake", quiet=True); dds.deseq2()
+st = DeseqStats(dds, contrast=["fake", "B", "A"], quiet=True); st.summary()
+print("pseudobulk PyDESeq2, FDR < 0.05:", (st.results_df.padj < 0.05).sum(), "of", counts.shape[1])
+```
+
+Expected (about 2 minutes): 75 genes called by the cell-level test, 0 of 4,201 by the pseudobulk model. Other splits of the 8 donors give other counts; the cell-level number is never zero because the donor-to-donor variation is treated as cell-to-cell noise. The inflation grows with the number of cells per donor (Section 9.1), so it is larger for abundant cell types and deeper experiments.
+
+**Step A4: differential abundance** is the block of Section 9.2 (about 1.5 minutes including JAX compilation). Expected: no cell type survives correction; scCODA reports no credible effects.
+
+### Dataset B: heart cell atlas subsample (integration and label transfer)
+
+The scvi-tools distribution of a subsample of the Human Heart Cell Atlas ([Litviňuková et al. 2020](https://doi.org/10.1038/s41586-020-2797-4)): 18,641 cells by 26,662 genes, 14 donors, 11 cell types, collected as four sources (`cell_source`: Harvard-Nuclei 6,796 cells, Sanger-Nuclei 6,937, Sanger-CD45 3,155 and Sanger-Cells 1,753). The file is 65 MB and is downloaded by `scvi.data.heart_cell_atlas_subsampled()`. Sources differ in chemistry and in what they enrich for, so batch and biology are partly confounded: some cell types occur in only one source (for example, adipocytes are in the two nuclei sources only, and lymphoid cells are mostly in the CD45-sorted source).
+
+**Step B1: preparation and a scoring function.** The score is a simple stand-in for the scIB metrics (Section 9.4): the normalised entropy of the source labels among each cell's nearest neighbours (higher means better mixed, with 1 as the ceiling for equal-sized sources), and the adjusted Rand index (ARI) between Leiden clusters and the annotated cell types.
+
+```python
+import numpy as np, pandas as pd, scanpy as sc, scvi
+from sklearn.metrics import adjusted_rand_score
+
+adata = scvi.data.heart_cell_atlas_subsampled()
+sc.pp.filter_genes(adata, min_counts=3)
+adata.layers["counts"] = adata.X.copy()                                   # raw counts for scVI
+sc.pp.normalize_total(adata, target_sum=1e4); sc.pp.log1p(adata); adata.raw = adata
+sc.pp.highly_variable_genes(adata, n_top_genes=1200, subset=True, layer="counts", flavor="seurat_v3", batch_key="cell_source")
+adata = adata[np.argsort(adata.obs.cell_source.astype(str).values, kind="stable")].copy()     # contiguous batches for Scanorama
+sc.pp.pca(adata, n_comps=30)
+
+def score(adata, rep, name):
+    sc.pp.neighbors(adata, use_rep=rep, n_neighbors=30, key_added=name)
+    sc.tl.leiden(adata, resolution=0.5, neighbors_key=name, key_added="l_" + name, flavor="igraph", n_iterations=2, directed=False)
+    nn = adata.obsp[name + "_distances"].tocsr(); b = adata.obs.cell_source.cat.codes.values; K = len(np.unique(b)); ent = []
+    for i in range(adata.n_obs):
+        idx = nn.indices[nn.indptr[i]:nn.indptr[i + 1]]; p = np.bincount(b[idx], minlength=K) / max(len(idx), 1); p = p[p > 0]; ent.append(-(p * np.log(p)).sum())
+    ari = adjusted_rand_score(adata.obs.cell_type, adata.obs["l_" + name])
+    print(f"{name:10s} batch-entropy {np.mean(ent) / np.log(K):.3f}  ARI(cell_type) {ari:.3f}")
+```
+
+**Step B2: four embeddings.** Run `score(adata, "X_pca", "pca")`, then the Harmony and Scanorama calls of Section 9.4 (each followed by `score(adata, "X_harmony", "harmony")` and `score(adata, "X_scanorama", "scanorama")`), then the scVI and scANVI block of Section 9.5 with `score(adata, "X_scVI", "scvi")` and `score(adata, "X_scANVI", "scanvi")` (the scANVI embedding is `lvae.get_latent_representation()`). Finally the accuracy on the cells whose labels were hidden:
+
+```python
+held = adata.obs.cell_source == "Sanger-Cells"
+print("scANVI accuracy on the held-out source:", (adata.obs.scanvi_pred[held] == adata.obs.cell_type[held]).mean())
+```
+
+Runtime on the 2-core CPU: preparation, PCA, Harmony and Scanorama about 2 minutes; scVI for 20 epochs at batch size 512 about 8 minutes (it was 12 to 45 seconds per epoch depending on load from other jobs); scANVI for 10 epochs about 1 minute. A GPU makes the two deep models take seconds per epoch.
+
+**Expected scores (one run).**
+
+| Embedding | Batch entropy (higher = better mixed) | ARI with cell type |
+|---|---|---|
+| PCA, no correction | 0.227 | 0.600 |
+| Harmony | 0.387 | 0.742 |
+| Scanorama | 0.359 | 0.589 |
+| scVI (20 epochs) | 0.287 | 0.736 |
+| scANVI (labels of one source hidden) | 0.370 | 0.787 |
+
+scANVI classified 96.6% of the 1,753 whole cells whose labels were hidden correctly (the source with the largest technology shift from the nuclei samples). Read the table with three cautions. First, the ARI values move between runs: Harmony gave 0.739, 0.743, 0.742 and 0.781, and uncorrected PCA 0.600 and 0.721, depending on cell order and Leiden's random start, so differences below about 0.05 are not evidence. Second, scVI here was trained for 20 epochs only and mixes the sources less than Harmony, which fits the statement above that a short PCA-plus-Harmony pipeline is a hard baseline to beat. Third, scANVI saw labels for three of the four sources, so its ARI is not a like-for-like comparison with the unsupervised methods; the useful number is the held-out accuracy.
+
+### Dataset C: pancreatic endocrinogenesis (RNA velocity and fate)
+
+GEO series **GSE132188**: mouse embryonic pancreas at E15.5, 10x Genomics, 3,696 cells in the version packaged with scVelo, with spliced and unspliced count layers and annotated clusters from ductal cells through Ngn3-low and Ngn3-high endocrine progenitors, pre-endocrine cells, and the alpha, beta, delta and epsilon fates ([Bastidas-Ponce et al. 2019](https://doi.org/10.1242/dev.173849)). The file is 52 MB.
+
+```bash
+# scVelo downloads it from GitHub; if github.com is blocked, fetch the same file from raw.githubusercontent.com:
+mkdir -p data/Pancreas
+curl -o data/Pancreas/endocrinogenesis_day15.h5ad https://raw.githubusercontent.com/theislab/scvelo_notebooks/master/data/Pancreas/endocrinogenesis_day15.h5ad
+```
+
+**Step C1: stochastic velocity and CellRank** is the block of Section 9.6 (about 2 minutes). Expected: CellRank's GPCCA finds three terminal states, *Alpha*, *Beta* and a ductal state (30 cells each); the mean fate probabilities per cluster give Ngn3-high progenitors 0.95 for Beta and the Alpha cluster 0.59 for Alpha. The Delta and Epsilon clusters are not resolved as separate terminal states and are assigned mostly to Beta (0.94) and Alpha/Beta (0.46/0.54): this fast model reaches the main branches but not the rare ones, so it is a check of the pipeline and not a result on pancreas biology.
+
+**Step C2: the dynamical model** (the slow variant):
+
+```python
+import scvelo as scv, scanpy as sc
+adata = scv.datasets.pancreas()
+scv.pp.filter_and_normalize(adata, min_shared_counts=20); sc.pp.log1p(adata); sc.pp.highly_variable_genes(adata, n_top_genes=2000, subset=True)
+scv.pp.moments(adata, n_pcs=30, n_neighbors=30)
+scv.tl.recover_dynamics(adata, n_jobs=1)             # the slow step: about 29 minutes on one shared core for 2,000 genes
+scv.tl.velocity(adata, mode="dynamical"); scv.tl.velocity_graph(adata); scv.tl.latent_time(adata)
+print(adata.obs.groupby("clusters").latent_time.median().sort_values().round(2))
+print("genes with fit_likelihood > 0.1:", (adata.var.fit_likelihood > 0.1).sum())
+```
+
+Expected: median latent time rises from Ductal (0.13) and Ngn3 low EP (0.15) through Ngn3 high EP (0.49) to the endocrine clusters (Epsilon and Delta 0.77, Pre-endocrine 0.80, Beta and Alpha 0.81), the order of known differentiation, and 1,257 of the 2,000 genes pass the fit-likelihood threshold of 0.1. The ordering agreeing with prior knowledge is the sanity check that matters; the absolute values of latent time have no units.
+
+## 9.13 Public datasets for downstream analysis
+
+| Dataset | Accession | What it is | Size | Good for |
+|---|---|---|---|---|
+| PBMC ± interferon-β (Kang et al. 2018) | GEO [GSE96583](https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc=GSE96583) | Human PBMC, 8 donors, control and stimulated, demultiplexed by genotype | 73 MB (`GSE96583_RAW.tar`) | Pseudobulk DE, differential abundance, communication |
+| Heart cell atlas subsample | scvi-tools `heart_cell_atlas_subsampled()`; source [Litviňuková et al. 2020](https://doi.org/10.1038/s41586-020-2797-4) | Human heart, 18,641 cells, 4 sources, 14 donors, 11 cell types | 65 MB | Integration benchmarks, scANVI label transfer |
+| Pancreatic endocrinogenesis E15.5 | GEO [GSE132188](https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc=GSE132188); `scv.datasets.pancreas()` | Mouse, 3,696 cells, spliced and unspliced counts | 52 MB | RNA velocity, CellRank, trajectory inference |
+| Dentate gyrus neurogenesis | GEO [GSE95315](https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc=GSE95315); `scv.datasets.dentategyrus()` | Mouse hippocampus, 10x, postnatal day 12 and 35 in the scVelo copy | not downloaded in the December 2026 session | Branching velocity, a harder test than the pancreas |
+| Human lymph node Visium and lymphoid scRNA-seq reference | 10x `V1_Human_Lymph_Node`; cell2location paper reference (Section 10.13) | 4,035 spots and a 73,260-cell reference | 38 MB and 552 MB | Cell-type deconvolution and spatially constrained communication |
+
+The dentate gyrus object was not downloaded in the December 2026 session; its description follows the scVelo documentation and GEO series summary (5,454 cells from postnatal days 12, 16, 24 and 35 in the series, of which the scVelo copy uses two time points). The PBMC, heart atlas and pancreas objects were downloaded and run as described in Section 9.12.
