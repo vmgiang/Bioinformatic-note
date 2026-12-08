@@ -39,4 +39,5 @@ I am **Vu Minh Giang**, a bioinformatics scientist based in Hanoi, Vietnam, with
 
 ## Links
 
+- [Download my CV (PDF)](/Bioinformatic-note/MinhGiangVu_CV.pdf)
 - GitHub: [vmgiang](https://github.com/vmgiang)
