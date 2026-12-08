@@ -138,4 +138,4 @@ Papers were checked against their OpenAlex records (DOI, title, authors). They a
 
 ---
 
-Figures marked "Created in BioRender" were made in BioRender; diagrams were drawn in draw.io; computed figures were drawn in Python from the formulas and simulated data described in their captions.
+Diagrams were drawn in draw.io or BioRender; computed figures were drawn in Python from the formulas and simulated data described in their captions.

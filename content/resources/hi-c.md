@@ -11,7 +11,7 @@ How chromosomes fold: compartments, domains and loops, from bulk and single-cell
 
 ### 1.1 What is measured
 
-{{< figure src="images/guide/g8_hic.jpg" caption="**Fig. 8.1 | Hi-C and the levels of genome folding.** **a**, Hi-C workflow. Formaldehyde crosslinking fixes contacts in the nucleus; restriction digestion cuts the chromatin; ends are filled in with biotin and joined by proximity ligation, so that loci close in 3D space form chimeric fragments; after shearing, streptavidin pull-down keeps the junctions for paired-end sequencing. **b**, Levels of organisation seen in the data: chromosome territories, A/B compartments, topologically associating domains (TADs) and chromatin loops anchored by CTCF and cohesin. Created in BioRender." >}}
+{{< figure src="images/guide/g8_hic.jpg" caption="**Fig. 8.1 | Hi-C and the levels of genome folding.** **a**, Hi-C workflow. Formaldehyde crosslinking fixes contacts in the nucleus; restriction digestion cuts the chromatin; ends are filled in with biotin and joined by proximity ligation, so that loci close in 3D space form chimeric fragments; after shearing, streptavidin pull-down keeps the junctions for paired-end sequencing. **b**, Levels of organisation seen in the data: chromosome territories, A/B compartments, topologically associating domains (TADs) and chromatin loops anchored by CTCF and cohesin." >}}
 
 Hi-C ([Lieberman-Aiden et al. 2009](https://doi.org/10.1126/science.1181369)) turns 3D proximity into sequence. Each valid read pair says "these two loci were near each other in some cell"; a library is a population average over millions of cells. Variants:
 

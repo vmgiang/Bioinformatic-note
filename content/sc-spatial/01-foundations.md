@@ -10,7 +10,7 @@ next: /sc-spatial/02-single-cell-technology
 
 A piece of tissue is a mixture of many cell types, each in many states, arranged in a specific spatial architecture. Three technologies see this mixture differently (Fig. 1).
 
-{{< figure src="images/sc-spatial/bulk-sc-spatial.jpg" caption="**Fig. 1 | What bulk, single-cell and spatial transcriptomics keep and lose.** **a**, Bulk RNA-seq homogenises a tissue of epithelial, immune and fibroblast cells and reports one averaged profile, losing both cell identity and location. **b**, Single-cell RNA-seq gives one profile per cell, which can be clustered, but loses location. **c**, Spatial transcriptomics measures expression on a tissue section and keeps expression and location together. Created in BioRender." >}}
+{{< figure src="images/sc-spatial/bulk-sc-spatial.jpg" caption="**Fig. 1 | What bulk, single-cell and spatial transcriptomics keep and lose.** **a**, Bulk RNA-seq homogenises a tissue of epithelial, immune and fibroblast cells and reports one averaged profile, losing both cell identity and location. **b**, Single-cell RNA-seq gives one profile per cell, which can be clustered, but loses location. **c**, Spatial transcriptomics measures expression on a tissue section and keeps expression and location together." >}}
 
 **Bulk RNA-seq** measures one averaged profile per sample. If a sample contains $K$ cell types in proportions $\pi_k$, and cell type $k$ expresses gene $g$ at mean level $\mu_{kg}$, the bulk measurement of gene $g$ is
 
@@ -60,7 +60,7 @@ Two terms need to be kept apart from the start. A **cell type** is a relatively 
 
 The same cell can be measured at several molecular layers (Fig. 3). Some assays measure one layer per cell (scATAC-seq for chromatin accessibility); multi-omic assays measure two or more layers in the same cell (10x Multiome for RNA plus ATAC; CITE-seq for RNA plus surface proteins). Section [2.5]({{< relref "/sc-spatial/02-single-cell-technology.md#25-modalities-beyond-rna" >}}) describes the common ones.
 
-{{< figure src="images/sc-spatial/modalities.jpg" caption="**Fig. 3 | Molecular layers that can be measured in single cells.** Genome (scDNA-seq; copy number and SNVs), chromatin accessibility (scATAC-seq), DNA methylation (snmC-seq, scBS-seq), transcriptome (scRNA-seq, snRNA-seq), surface proteins (CITE-seq; antibody-derived tags), immune receptors (scTCR-seq and scBCR-seq; V(D)J) and perturbations (Perturb-seq; CRISPR guide RNA plus scRNA-seq). Created in BioRender." >}}
+{{< figure src="images/sc-spatial/modalities.jpg" caption="**Fig. 3 | Molecular layers that can be measured in single cells.** Genome (scDNA-seq; copy number and SNVs), chromatin accessibility (scATAC-seq), DNA methylation (snmC-seq, scBS-seq), transcriptome (scRNA-seq, snRNA-seq), surface proteins (CITE-seq; antibody-derived tags), immune receptors (scTCR-seq and scBCR-seq; V(D)J) and perturbations (Perturb-seq; CRISPR guide RNA plus scRNA-seq)." >}}
 
 ## 1.4 A short history
 

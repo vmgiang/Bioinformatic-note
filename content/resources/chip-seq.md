@@ -7,7 +7,7 @@ math: true
 
 Mapping where a transcription factor binds or a histone modification sits.
 
-{{< figure src="images/guide/g6_methods.jpg" caption="**Fig. 6.1 | Three methods for mapping protein binding and histone marks.** **a**, ChIP-seq: chromatin is crosslinked with formaldehyde, sonicated and immunoprecipitated with antibody-coated magnetic beads; crosslinks are reversed before sequencing. **b**, CUT&RUN: in permeabilised nuclei bound to beads, an antibody tethers protein A–MNase to the target, which cleaves and releases the bound fragments. **c**, CUT&Tag: an antibody tethers protein A–Tn5, which inserts sequencing adapters next to the target; tagged fragments are amplified by PCR. Created in BioRender." >}}
+{{< figure src="images/guide/g6_methods.jpg" caption="**Fig. 6.1 | Three methods for mapping protein binding and histone marks.** **a**, ChIP-seq: chromatin is crosslinked with formaldehyde, sonicated and immunoprecipitated with antibody-coated magnetic beads; crosslinks are reversed before sequencing. **b**, CUT&RUN: in permeabilised nuclei bound to beads, an antibody tethers protein A–MNase to the target, which cleaves and releases the bound fragments. **c**, CUT&Tag: an antibody tethers protein A–Tn5, which inserts sequencing adapters next to the target; tagged fragments are amplified by PCR." >}}
 
 ## 1. Beginner
 

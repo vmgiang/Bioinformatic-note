@@ -7,7 +7,7 @@ math: true
 
 Counting transcripts across samples and asking which genes change between conditions.
 
-{{< figure src="images/guide/g3_library.jpg" caption="**Fig. 3.1 | Bulk RNA-seq library preparation.** Total RNA is enriched for mRNA by poly(A) selection or depleted of ribosomal RNA, fragmented and reverse-transcribed; incorporating dUTP in the second strand preserves strand information. After adapter ligation, PCR amplification and sequencing, reads are aligned to a gene model and counted per gene and sample. Created in BioRender." >}}
+{{< figure src="images/guide/g3_library.jpg" caption="**Fig. 3.1 | Bulk RNA-seq library preparation.** Total RNA is enriched for mRNA by poly(A) selection or depleted of ribosomal RNA, fragmented and reverse-transcribed; incorporating dUTP in the second strand preserves strand information. After adapter ligation, PCR amplification and sequencing, reads are aligned to a gene model and counted per gene and sample." >}}
 
 ## 1. Beginner
 

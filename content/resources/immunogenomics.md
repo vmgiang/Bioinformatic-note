@@ -52,7 +52,7 @@ Solve $100 f_T + 10 f_B = 64$ and $20 f_T + 200 f_B = 92$. From the first, $f_T 
 
 ### 1.5 From mutation to neoantigen
 
-{{< figure src="images/guide/g10_neoantigen.jpg" caption="**Fig. 10.3 | From somatic mutation to T-cell recognition.** A somatic mutation changes a protein, which the proteasome degrades into peptides. HLA class I presents a mutant peptide on the tumour-cell surface, where the T-cell receptor of a CD8<sup>+</sup> T cell can recognise it. Created in BioRender." >}}
+{{< figure src="images/guide/g10_neoantigen.jpg" caption="**Fig. 10.3 | From somatic mutation to T-cell recognition.** A somatic mutation changes a protein, which the proteasome degrades into peptides. HLA class I presents a mutant peptide on the tumour-cell surface, where the T-cell receptor of a CD8<sup>+</sup> T cell can recognise it." >}}
 
 > **Worked example: how many peptides per mutation?** A missense mutation can sit at any position of an overlapping peptide, so it creates 8 eight-mers, 9 nine-mers, 10 ten-mers and 11 eleven-mers: 38 mutant peptides. With six class I alleles (two each of HLA-A, -B, -C), that is $38 \times 6 = 228$ binding predictions for one mutation. A tumour with 200 expressed missense mutations generates about 45,000 predictions, of which typically a small fraction pass a strong-binder cut-off.
 

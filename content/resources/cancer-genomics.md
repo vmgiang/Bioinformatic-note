@@ -11,7 +11,7 @@ Somatic variants, tumour purity and copy number, mutational signatures, clonal e
 
 ### 1.1 What is measured
 
-{{< figure src="images/guide/g9_overview.jpg" caption="**Fig. 9.1 | Tumour–normal sequencing, clonal evolution and liquid biopsy.** **a**, A tumour biopsy mixes tumour, stromal and immune cells (purity) and is sequenced together with a matched normal blood sample; somatic mutations are specific to the tumour, whereas germline variants are inherited and present in both. **b**, Truncal mutations arise in the founding clone and are present in every tumour cell; subclonal mutations mark later branches. **c**, Circulating tumour DNA (ctDNA; red) is a small fraction of the cell-free DNA in plasma. Created in BioRender." >}}
+{{< figure src="images/guide/g9_overview.jpg" caption="**Fig. 9.1 | Tumour–normal sequencing, clonal evolution and liquid biopsy.** **a**, A tumour biopsy mixes tumour, stromal and immune cells (purity) and is sequenced together with a matched normal blood sample; somatic mutations are specific to the tumour, whereas germline variants are inherited and present in both. **b**, Truncal mutations arise in the founding clone and are present in every tumour cell; subclonal mutations mark later branches. **c**, Circulating tumour DNA (ctDNA; red) is a small fraction of the cell-free DNA in plasma." >}}
 
 A **somatic** variant is present in tumour cells but absent from the person's normal tissue. Sequencing a tumour and a matched normal (usually blood) and subtracting is the standard design. Three numbers shape every somatic call:
 

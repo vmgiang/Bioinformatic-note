@@ -7,7 +7,7 @@ math: true
 
 Where the genome is open, and therefore where transcription factors can bind.
 
-{{< figure src="images/guide/g5_atac.jpg" caption="**Fig. 5.1 | Principle of ATAC-seq.** Tn5 transposase loaded with sequencing adapters inserts preferentially into nucleosome-free DNA at transcription-factor-bound promoters and enhancers. The tagged fragments are sequenced and mapped back to the genome, where they pile up as peaks over open regions. Created in BioRender." >}}
+{{< figure src="images/guide/g5_atac.jpg" caption="**Fig. 5.1 | Principle of ATAC-seq.** Tn5 transposase loaded with sequencing adapters inserts preferentially into nucleosome-free DNA at transcription-factor-bound promoters and enhancers. The tagged fragments are sequenced and mapped back to the genome, where they pile up as peaks over open regions." >}}
 
 ## 1. Beginner
 

@@ -105,7 +105,7 @@ $$
 
 with $\mu_{kg}$ the profile of cell type $k$ learned from scRNA-seq, $\beta_{sk}$ the contribution of type $k$ at spot $s$ (the unknown), and $m_s$ a spot-specific scale factor. Figure 24 illustrates the idea.
 
-{{< figure src="images/sc-spatial/deconvolution.jpg" caption="**Fig. 24 | Cell-type deconvolution of spatial spots.** **a**, Reference signatures (mean expression per cell type: T cell, B cell, fibroblast) from scRNA-seq. **b**, The expression observed at a spot is a mixture of the cells it covers, modelled as a weighted sum of the reference signatures. **c**, Estimated cell-type proportions per spot. Created in BioRender." >}}
+{{< figure src="images/sc-spatial/deconvolution.jpg" caption="**Fig. 24 | Cell-type deconvolution of spatial spots.** **a**, Reference signatures (mean expression per cell type: T cell, B cell, fibroblast) from scRNA-seq. **b**, The expression observed at a spot is a mixture of the cells it covers, modelled as a weighted sum of the reference signatures. **c**, Estimated cell-type proportions per spot." >}}
 
 > [!NOTE] Worked example: deconvolution with two cell types and two genes
 >
