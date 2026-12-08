@@ -1,5 +1,5 @@
 baseURL: "https://vmgiang.github.io/vmgiang-bioinfo.github.io/"
-languageCode: "vi"
+locale: "vi"
 defaultContentLanguage: "vi"
 title: "Minh Giang — Notes"
 theme: "PaperMod"
@@ -57,5 +57,15 @@ markup:
   goldmark:
     renderer:
       unsafe: true
+    extensions:
+      passthrough:
+        enable: true
+        delimiters:
+          block:
+            - ['$$', '$$']
+            - ['\\[', '\\]']
+          inline:
+            - ['$', '$']
+            - ['\\(', '\\)']
   highlight:
     noClasses: false
