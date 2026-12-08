@@ -39,7 +39,7 @@ To start a new section (for example GWAS), create `content/gwas/_index.md` with 
 ## Preview locally
 
 ```bash
-hugo server        # then open http://localhost:1313/vmgiang-bioinfo.github.io/
+hugo server        # then open http://localhost:1313/
 ```
 
 ## Math
