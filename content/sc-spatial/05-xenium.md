@@ -126,3 +126,113 @@ Three sources, with different degrees of independence:
 - **SPATCH.** Ren and colleagues compared Stereo-seq, Visium HD FFPE, CosMx 6K and Xenium 5K on three cancer types, using CODEX and scRNA-seq as references. Xenium 5K was more sensitive than CosMx 6K in liver cancer but less so in ovarian cancer ([Ren et al. 2025](https://doi.org/10.1038/s41467-025-64292-3)).
 
 The general lesson: rankings between platforms depend on the tissue, the chemistry version and the normalisation. A figure such as "platform A is X times more sensitive than B" should not be used outside the study that produced it.
+
+## 5.7 Multimodal segmentation in detail, and how it fails
+
+The 10x documentation describes a fixed cascade, applied after nuclei have been detected on DAPI ([10x Genomics: Xenium segmentation](https://www.10xgenomics.com/support/software/xenium-onboard-analysis/latest/algorithms-overview/segmentation)). It only applies to tissue stained with the Multi-Tissue Stain Mix of the Cell Segmentation Staining workflow; the models are custom deep-learning models trained on Xenium data from several tissues, fresh frozen and FFPE; and from XOA 4.0 segmentation runs on the deconvolved global focus images.
+
+1. **Boundary stain (ATP1A1, E-cadherin, CD45).** The most accurate route, because the outline follows the membrane. It can split two nuclei that were merged, define cells with no nucleus in the plane of the section, and recognise multinucleate cells; nuclei that overlap an anucleate cell are assigned to it.
+2. **Interior stain (18S rRNA) plus DAPI.** A deep-learning model and a nuclear-expansion step extend each nucleus to the edge of the 18S signal. The alphaSMA/vimentin interior protein stain is not used by the algorithm.
+3. **Nuclear expansion.** For cells with neither stain, the nucleus is grown by 5 µm in $x$–$y$, or until it meets another cell; overlaps are resolved by a Voronoi-like rule. The default was 15 µm in XOA 1.0–1.9.
+
+`analysis_summary.html` and `metrics_summary.csv` report the fraction of cells segmented by each of the three routes. **Read this first**: a sample in which most cells fall through to route 3 is effectively a nucleus-expansion dataset, whatever the pipeline version says.
+
+**Error modes and how to detect them.**
+
+- *Over-expansion (spillover).* Transcripts of a neighbour are assigned to the wrong cell. Symptom: cells co-expressing markers that should not co-occur (for example *EPCAM* with *PTPRC*, or *CD3E* with *EPCAM*); a cluster sitting exactly on the border between two tissue regions. Test: for 2–3 mutually exclusive marker pairs, count the cells positive for both. Wang and colleagues used this logic (*CD3E*/*EPCAM*, *CD4*/*CD8A*, *PPARG*/*CD68*) as a segmentation read-out ([Wang et al. 2025](https://doi.org/10.1038/s41467-025-64990-y)). Bilous and colleagues showed on more than 40 breast and lung sections that spillover can be quantified against snRNA-seq of the same tissue and corrected with SPLIT ([Bilous et al. 2026](https://doi.org/10.1038/s41592-026-03089-8)).
+- *Under-segmentation.* Boundaries too tight; cytoplasmic transcripts fall outside any cell. Symptom: a high fraction of transcripts with `cell_id == "UNASSIGNED"` (the check in Section 5.5) and low transcripts per cell relative to neighbouring runs.
+- *2D flattening.* The final mask is flattened to 2D, so a transcript is assigned from its $(x, y)$ only and the $z$ coordinate is ignored. In a 5 µm section, two cells stacked in $z$ can be merged, and a transcript from a cell above the nucleus plane lands in whichever cell is below it.
+- *Irregular interior-stain outlines* in dense tissue, where interiors of adjacent cells touch.
+- *Stain dependence.* Antibody stains vary with fixation and tissue; where boundary staining is weak the algorithm silently falls back to route 2 or 3.
+
+> [!NOTE] Worked example: how much area does nuclear expansion add?
+>
+> Take a nucleus of radius 4 µm (area $\pi \cdot 4^2 = 50.3$ µm²; illustrative value). Expanding by 5 µm gives a radius of 9 µm, so the cell area is $\pi \cdot 9^2 = 254.5$ µm², i.e. $(9/4)^2 = 5.06$ times the nucleus area. Expanding by 15 µm (the pre-2.0 default) gives radius 19 µm, area 1,134.1 µm² and a ratio of $(19/4)^2 = 22.56$. At 5 µm, the part of the cell outside the nucleus is $1 - 16/81 = 80.2\%$ of the area; at 15 µm it is $1 - 16/361 = 95.6\%$. So a 15 µm expansion draws almost the whole cell area from outside the nucleus, in tissue where neighbouring nuclei are often closer than 30 µm apart; the area then overlaps neighbours, and the overlap rule, not biology, decides who owns the border transcripts. In real tissue the expansion stops where it meets another cell, which bounds the contamination, but the arithmetic shows why route 3 is the least trustworthy and why the default was reduced to 5 µm in XOA 2.0.
+
+## 5.8 Estimating the false-discovery rate of transcript calls
+
+Two kinds of control exist in a Xenium v1 panel: **negative-control probes** (probes against sequences absent from the sample, 20 per panel; they report non-specific probe binding plus decoding errors), **negative-control codewords** (valid codewords assigned to no probe, 40 per panel; they report only decoding errors, because no probe exists; the output also contains `UnassignedCodeword_` features). Because the controls are sampled as if they were genes, the number of false calls per gene can be extrapolated from them. Wang and colleagues used the following definition for blank barcodes and, in the same way, for negative probes ([Wang et al. 2025](https://doi.org/10.1038/s41467-025-64990-y)):
+
+$$
+\mathrm{FDR}(\%) = \frac{\text{blank-barcode calls}}{\text{total calls}} \times \frac{\text{number of panel genes}}{\text{number of blank barcodes}} \times 100 .
+$$
+
+The first factor is the fraction of all calls that are blank; the second scales it from the number of blank codewords to the number of real genes, so that the estimate does not depend on how many controls the panel contains. They also counted a gene as "detected above noise" when its count exceeded the mean of the negative controls by two standard deviations.
+
+> [!NOTE] Worked example: FDR and per-gene noise threshold
+>
+> A run with a 300-gene panel gives 8,000,000 calls with $Q \ge 20$ (all categories, controls included). Of these, 96 fall on the 40 negative-control codewords and 70 on the 20 negative-control probes (invented numbers).
+>
+> 1. Codeword FDR: $96 / 8{,}000{,}000 = 1.2 \times 10^{-5}$; times $300 / 40 = 7.5$ gives $9 \times 10^{-5}$; times 100 gives **0.009%**.
+> 2. Probe FDR: $70 / 8{,}000{,}000 = 8.75 \times 10^{-6}$; times $300 / 20 = 15$ gives $1.3125 \times 10^{-4}$; times 100 gives **0.013%**. The probe-based figure is higher because probes also capture non-specific binding. Use the larger of the two as the working estimate.
+> 3. Expected false calls per gene, from probes: $70 / 20 = 3.5$ (codewords: $96 / 40 = 2.4$). Over the whole panel: $3.5 \times 300 = 1{,}050$ false calls, i.e. 0.013% of 8,000,000.
+> 4. Noise threshold for a single gene, treating control counts as Poisson with mean 3.5 (sd $= \sqrt{3.5} = 1.87$): mean + 2 sd = $3.5 + 3.74 = 7.24$, so a gene needs at least 8 counts in the region of interest to count as detected. The Poisson probability of seeing 8 or more counts from noise alone is 0.027.
+> 5. Per-gene false fraction: a gene with 25 counts has $3.5 / 25 = 14\%$ of its counts expected to be noise; a gene with 40,000 counts has 0.009%.
+>
+> The global FDR is tiny, but the per-gene fraction is not. Reporting only the global figure hides exactly the lowly expressed genes that are most often interpreted as rare-cell markers.
+
+Two limits. First, controls measure only error types they can reproduce: probe cross-hybridisation to a related gene is invisible to them (see the off-target warning in Section 5.3). Second, the noise is not uniform in space: spillover from highly expressed neighbours (Section 5.7) puts false counts of a gene into cells that do not express it, and negative controls average over the whole slide. Count negative-control calls per cell (`control_probe_counts` in `cells.parquet`) and map them; a region with high control density is a failed or damaged region, not a biological one.
+
+## 5.9 Custom panel design
+
+A custom or add-on panel is designed in the Xenium Panel Designer from a list of genes and a reference expression dataset. Rules that follow from the chemistry and from the design tool's documentation:
+
+- **Start from the question, not from the gene list.** Rank candidate genes in priority order (the tool expects target genes submitted from most to least important). A typical split for a few-hundred-gene panel is cell-type markers (several per type, chosen from scRNA-seq of the same tissue) first, then pathway or state genes (proliferation, hypoxia, interferon response, exhaustion), then ligand–receptor pairs or drug targets; there is no vendor rule for the proportions.
+- **Use a matched reference.** The designer predicts which genes are so abundant that they will crowd the image, from a reference scRNA-seq dataset; the closer the reference is to your tissue, the better the prediction. Genes missing from the reference are imputed at the 90th percentile of the cell types in which they are missing ([10x Genomics: Panel Designer summary](https://www.10xgenomics.com/support/software/xenium-panel-designer/latest/analysis/xenium-panel-designer/interpret-xenium-panel-design-summary)).
+- **Respect the optical budget.** The design summary expresses expression load in transcripts per 10,000 (TP10K). For Xenium v1 custom panels the recommended ceiling is 400 TP10K for a cell type, and a gene above 120 TP10K lies in the red zone; yellow means optimisation is suggested and red means it is strongly recommended. The thresholds rise with the number of imaging cycles (15 for v1, 36 for Prime), so a limit that is red for a v1 panel is not automatically red for Prime. If a marker such as *KRT19* or a collagen exceeds the limit, replace it with a lower-expressed marker of the same type rather than keeping it.
+- **Probe sets set sensitivity.** The designer builds probe sets over as many isoforms as possible from GENCODE BASIC; v1 genes have up to 8 probe sets, Prime pre-designed panels default to 3 and custom Prime panels to 5. A gene with fewer than 3 probe sets risks not being detected, and halving the probe sets from 8 to 4 lowers detection efficiency by about 50% ([10x Genomics: panel design concepts](https://www.10xgenomics.com/support/software/xenium-panel-designer/latest/analysis/introduction/xenium-panel-design-concepts-terms)). Short genes and genes with few unique exons get few probe sets: weigh their selection accordingly.
+- **Read the off-target score** (0 = perfect BLAST match to another gene, 1 = no alignment; mismatches near the ligation junction raise the score). Close paralogues (tubulins, HLA genes, histones, keratins) are the usual failures ([Hallinan et al. 2025](https://doi.org/10.7554/eLife.107070)).
+- **Add-on versus stand-alone.** Add-on panels (up to 100 genes) share the optical budget of the base panel: a few strongly expressed add-ons can crowd the whole panel. A design cannot be changed after it is finalised.
+
+## 5.10 Xenium Prime 5K and the protein option
+
+Facts confirmed on the 10x product page ([10x Genomics: Prime 5K](https://www.10xgenomics.com/products/xenium-5k-panel)): predesigned Human and Mouse Pan Tissue & Pathways panels of 5,006 genes, plus up to 100 custom add-on genes; FFPE, fresh frozen and tissue microarrays; two slides per run (up to 472 mm² of tissue); run time under 6 days; same-section protein detection by immunofluorescence listed as a capability. The product page gives no detail on probe design or amplification. The design documentation adds that Prime uses 36 imaging cycles, against 15 for v1, with four colour channels. Practical consequences: more genes per cell are detectable (the 10x lung dataset above: median 58 transcripts per cell with v1, 242 with Prime 5K), vendor run times go from about 2 days (v1) to under 6 days, and more transcripts per cell mean larger transcript tables, which is why columnar formats such as Parquet matter (Section 5.5). Details of the protein workflow (antibody panel, number of targets) were not verifiable from the vendor pages consulted and are not given here.
+
+## 5.11 Analysis models
+
+| Model | Key assumption | Used for | Tools | Limits |
+|---|---|---|---|---|
+| Phred-style decoding score ($Q$) | Probability of misdecoding can be estimated per transcript from image quality and codeword distance | Filtering transcripts at $Q \ge 20$ | Xenium Onboard Analysis | Calibrated on controls; blind to probe cross-hybridisation |
+| Poisson model of control counts | False calls arrive independently at equal rate per control | FDR and per-gene detection thresholds (Section 5.8) | Custom code on `transcripts.parquet` | Over-dispersion in space; controls do not sample spillover |
+| Nucleus expansion (Voronoi-like) | Cytoplasm is within a fixed distance of the nucleus | Fallback segmentation | XOA, Xenium Ranger | Wrong in large, elongated or multinucleate cells |
+| Deep-learning cell segmentation | Morphology stains show boundaries | Primary segmentation | XOA multimodal; Cellpose ([Stringer et al. 2021](https://doi.org/10.1038/s41592-020-01018-x)) | Needs stain; generalises only to trained tissue types |
+| Transcript-composition models | Neighbouring transcripts of the same cell type are more likely to come from the same cell | Segmentation that uses RNA itself | Baysor ([Petukhov et al. 2022](https://doi.org/10.1038/s41587-021-01044-w)) | Needs a cell-size prior; compute-heavy on large tables |
+| Cell-simulation segmentation | Cell shapes fit a generative model of transcript positions | Segmentation without a prior mask | ProSeg ([Jones et al. 2025](https://doi.org/10.1038/s41592-025-02697-0)) | Newer; check on your own tissue |
+| Reference-based decomposition | Each observed profile is a mixture of reference cell-type profiles | Spillover correction, per-cell purification | SPLIT ([Bilous et al. 2026](https://doi.org/10.1038/s41592-026-03089-8)); RCTD ([Cable et al. 2022](https://doi.org/10.1038/s41587-021-00830-w)) | Needs a matched snRNA-seq or scRNA-seq reference |
+
+Choice. Use the vendor cascade when stains worked and the report shows that most cells were segmented by routes 1 and 2. Rerun with a transcript-aware method (Baysor, ProSeg) or a membrane-stain model (Cellpose) when the marker-pair test of Section 5.7 flags hybrid cells. Use reference-based decomposition when the question depends on rare populations (for example exhausted T cells inside tumour), because contamination from abundant neighbours is of the same size as the signal.
+
+## 5.12 Research directions and applications
+
+### 5.12.1 Research directions
+
+- **Contamination as a first-class quantity.** Spillover is now measured against matched nuclei profiles and corrected, rather than ignored ([Bilous et al. 2026](https://doi.org/10.1038/s41592-026-03089-8)); expect segmentation-free or contamination-aware methods to be standard in pipelines.
+- **Probe-level QC.** Systematic off-target screening of commercial panels ([Hallinan et al. 2025](https://doi.org/10.7554/eLife.107070)) argues for per-gene reliability flags released with each panel.
+- **Prime 5K and protein-plus-RNA.** The shift from 300-gene panels to about 5,000 genes brings Xenium closer to scRNA-seq depth; same-section protein would help validate cell types where RNA markers are weak.
+- **Independent benchmarks that follow chemistry.** Chemistry updates move the numbers (Section 6.8), so benchmark time-stamping and reporting of software versions become part of good practice.
+
+### 5.12.2 Applications
+
+- **Tumour microenvironment in FFPE archives.** Janesick and colleagues resolved DCIS and invasive tumour regions in breast cancer by combining Xenium with Visium and Chromium Flex ([Janesick et al. 2023](https://doi.org/10.1038/s41467-023-43458-x)). The same design transfers to biobanked FFPE blocks.
+- **Translational biomarkers.** Spatial signatures can link tumour-cell state to immune context at defined disease stages. A Japanese study of lung adenocarcinoma, for example, profiled 30 patients across non-invasive and invasive stages with spatial transcriptome sequencing plus in situ RNA profiling ([Takano et al. 2024](https://doi.org/10.1038/s41467-024-54671-7)).
+- **Southeast Asia.** No peer-reviewed Xenium study on a Vietnamese cohort was found (OpenAlex, December 2026); this is an open niche for Vietnamese FFPE tumour archives, where panel design should use scRNA-seq references from the same population.
+
+## 5.13 Exercises
+
+<details>
+<summary><strong>Exercise 5.1.</strong> A 250-gene run gives 5,000,000 calls with Q ≥ 20, of which 50 are on the 40 negative-control codewords. Compute the codeword FDR, the expected false calls per gene, and the fraction of false counts in a gene with 10 counts.</summary>
+
+$50 / 5{,}000{,}000 = 1 \times 10^{-5}$; times $250 / 40 = 6.25$ gives $6.25 \times 10^{-5}$; times 100 gives FDR = **0.00625%**. Expected false calls per gene: $50 / 40 = 1.25$. For a gene with 10 counts the noise share is $1.25 / 10 = 12.5\%$. Check: $1.25 \times 250 = 312.5$ false calls overall, equal to $5{,}000{,}000 \times 0.0000625$.
+</details>
+
+<details>
+<summary><strong>Exercise 5.2.</strong> A nucleus has radius 5 µm. By what factor does its area grow with a 5 µm and with a 15 µm expansion? What does that say about the XOA 2.0 change in default?</summary>
+
+Radius 10 µm: area ratio $(10/5)^2 = 4$. Radius 20 µm: $(20/5)^2 = 16$. A 15 µm expansion multiplies the area by 16, so in dense tissue neighbouring expanded nuclei overlap heavily and the border transcripts are assigned by the overlap rule rather than by biology; 5 µm limits the area to 4 times the nucleus and reduces the chance of capturing neighbours' transcripts. The ratio grows with the square of the expansion, so a 3-fold increase of distance is more than a 3-fold increase of area.
+</details>
+
+<details>
+<summary><strong>Exercise 5.3.</strong> In the Xenium v1 designer summary, a custom gene is at 150 TP10K and a cell type totals 450 TP10K. Which thresholds are crossed and what do you do?</summary>
+
+The per-gene red threshold is 120 TP10K for v1, so the gene is in the red zone; the cell-type ceiling is 400 TP10K, so the cell type is in the yellow zone (optimisation suggested). Replace the gene with a lower-expressed marker of the same cell type; this also lowers the cell-type total. Check that the reference matches your tissue, since both numbers are predicted from the reference, not measured.
+</details>

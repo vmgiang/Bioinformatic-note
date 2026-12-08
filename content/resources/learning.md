@@ -49,6 +49,22 @@ Rough, and personal, but useful for planning: stage 1 a few weeks of daily use; 
 - Write the methods paragraph while doing the analysis; what you cannot write down, you cannot defend.
 - Keep raw data read-only and derived data disposable.
 
+### 1.4 A worked mini-project for each stage
+
+Each plan is small enough to finish in days to a few weeks, has a checkable output, and uses public data. "Done" means the listed outputs exist and the repository re-runs from a clean clone.
+
+| Stage | Mini-project | Data | Expected outputs | How you know it worked |
+|---|---|---|---|---|
+| 1. Tools | Count variants per chromosome-22 class (SNV, indel, multiallelic) from a public VCF, in a Git repository with a pinned environment | One chromosome of the 1000 Genomes high-coverage release (2,504 unrelated samples) | `environment.yml`, a script, a counts table, a README with the exact commands, at least five meaningful commits | A colleague clones the repository and reproduces the table in one command |
+| 2. Statistics | Simulate 10,000 tests: 9,500 nulls and 500 true effects; compare raw, Bonferroni and BH calls | Simulated | A p-value histogram, a table of calls and false discoveries per method, a half-page explanation | Raw $p \lt 0.05$ gives about $9500 \times 0.05 = 475$ false positives from the nulls alone; Bonferroni at $0.05/10000 = 5 \times 10^{-6}$ gives an expected $9500 \times 5 \times 10^{-6} = 0.0475$ |
+| 3. One assay | Reproduce the dexamethasone-treated airway smooth-muscle differential-expression result (eight samples, four treated and four untreated) from raw counts to MA plot | GEO series GSE52778 or the `airway` Bioconductor package | A PCA plot, a differential-expression table, an MA plot, a list of the top genes | Known glucocorticoid-responsive genes (DUSP1, KLF15, PER1, TSC22D3) appear among the strongest up-regulated genes; if they do not, a sample label or a size-factor step is wrong |
+| 4. Statistical genetics | Run a GWAS on chromosome 22 with a *simulated* phenotype so the truth is known | 1000 Genomes genotypes plus a phenotype you simulate with one causal variant explaining 1% of variance | QC log (per-step counts removed), PCA of ancestry, Manhattan and QQ plots, genomic inflation $\lambda_{GC}$, lead-SNP table | $\lambda_{GC}$ close to 1.0 with PCs included; the lead SNP is the causal variant or in high LD with it; you can state the power |
+| 5. Engineering | Wrap the stage 4 analysis as a Nextflow workflow with a container, a test profile, nf-test, and a scatter by chromosome | Same | A tagged release, a passing CI run, a params file, an RO-Crate or at least a software-versions file | A second person runs `-profile test` successfully on a machine that is not yours |
+
+> **Worked example: the power calculation behind the stage 4 project.** With $n = 2{,}504$ samples and a causal variant explaining $h^2_{SNP} = 1\%$ of phenotypic variance, the non-centrality of the 1-degree-of-freedom association test is approximately $n\,h^2/(1-h^2) = 2504 \times 0.01/0.99 = 25.3$. The genome-wide threshold $p = 5 \times 10^{-8}$ corresponds to $\chi^2_1 = 29.7$. The chance that a non-central $\chi^2_1$ with parameter 25.3 exceeds 29.7 is about 0.34, so you would detect this variant in roughly one run in three. If the variant explained 2%, the non-centrality is $2504 \times 0.02/0.98 = 51.1$ and the power is about 0.96. Knowing this beforehand tells you that a "null" GWAS in a few thousand samples is expected, not a failure, and that you should simulate several effect sizes rather than one.
+
+**Choosing the next project.** Move up a stage only when you can explain the previous project's output without looking at the code: why $\lambda_{GC}$ was what it was, why a gene was or was not called, which step removed the most samples. Repeat a stage with different data (a second chromosome, a second assay) before moving on if you cannot.
+
 ## 2. Curated lists
 
 | List | Status (December 2026) |
@@ -99,6 +115,34 @@ The authorship policy exists because the same request ("just run the standard pi
 
 The [bioinfo-core.org](http://www.bioinfo-core.org) community wiki and the ABRF and ISCB core-facility groups are the peer networks.
 
+### 3.3 Data ethics and governance
+
+A core or a lab handling human data needs these rules in writing before the first sample arrives. The sums and pipelines above are the easy part.
+
+**Consent defines what you may do.** The consent form (or its waiver) sets the permitted uses: this disease only, health research in general, commercial use, recontact, return of results, and whether data may be shared outside the country. Record the consent category with each sample; it travels with the data. The GA4GH Data Use Ontology ([Lawson et al. 2021](https://doi.org/10.1016/j.xgen.2021.100028)) gives machine-readable codes (for example "general research use", "disease-specific", "no commercial use") so that a data use limit can be matched automatically against a request.
+
+**Controlled access.** Open data (aggregate allele frequencies, summary statistics) can usually be shared freely; individual-level genotypes and sequences usually cannot, because a genome is identifying and cannot be changed. Archives therefore split access:
+
+| Resource | Individual-level access works through |
+|---|---|
+| dbGaP (NIH, US) | A data access request to the relevant NIH Data Access Committee (DAC) and agreement to data use terms |
+| European Genome-phenome Archive (EGA) | A request to the data owner's DAC, which approves or declines; EGA stores and distributes the data |
+| Local biobank or consortium | Its own access committee, often with a data transfer agreement and a trusted research environment |
+
+A **data access committee** decides whether a requested use fits the consent and the study's purpose. Practical consequences: give the committee a project description specific enough to judge, list every person who will touch the data, state where it will be stored and for how long, and expect weeks to months. Many biobanks now require analysis inside their own environment, with output checks for small cell counts, so budget for this in the timeline.
+
+**Frameworks.** The GA4GH Framework for Responsible Sharing of Genomic and Health-Related Data ([Knoppers 2014](https://doi.org/10.1186/s11568-014-0003-1)) sets the principles (respect for privacy, benefit sharing, transparency, reciprocity); the broader policy and technical standards are summarised in [Rehm et al. 2021](https://doi.org/10.1016/j.xgen.2021.100029). GA4GH also publishes a Regulatory and Ethics Toolkit and a Passports and authorisation standard that lets a researcher's approved status be recognised across repositories.
+
+**Vietnam.** Personal data protection in Vietnam was governed from 2023 by Decree 13/2023/ND-CP. The Law on Personal Data Protection (Law No. 91/2025/QH15), passed on 26 June 2025, took effect on 1 January 2026, together with a guiding decree (Decree 356/2025/ND-CP), according to [a law-firm summary](https://www.tilleke.com/insights/vietnams-new-personal-data-protection-law-a-closer-look/37/); the same source says the new law does not explicitly define its relationship with Decree 13/2023 and that processing begun before 2026 on the basis of valid consent may continue. The lists of basic and sensitive personal data are set in the implementing rules. Treat this as orientation, not legal advice: check the current text of the law, any sector rules for health data, and your institution's ethics board and legal office before transferring genomic data across borders. If you work with human genomes in Vietnam or other regional cohorts, write down the legal basis for each transfer.
+
+**Habits that prevent most incidents.**
+
+- Keep identifiers, phenotypes and genotypes in separate access-controlled locations, linked by a study ID.
+- Never put individual-level data, or a sample sheet with identifiers, in a Git repository, a chat message or a public bucket.
+- Share summary statistics only after checking that small groups (a rare variant in a few carriers) are not exposed.
+- Log who accessed what; delete or return data at the end date in the agreement.
+- Ask what the participants were told. A technically allowed analysis can still breach the consent.
+
 ## 4. Exercises
 
 <details>
@@ -117,4 +161,22 @@ Nothing that separates batch from group: the two are perfectly confounded. You c
 <summary>3. Why is "reproduce a published figure from public data" a better first project than a new analysis?</summary>
 
 It has a known answer, so every discrepancy is informative; it exercises the whole chain (download, process, analyse, plot); and it teaches how incompletely methods are usually described.
+</details>
+
+<details>
+<summary>4. In the stage 4 project, the causal variant explains 1% of variance and <i>n</i> = 2,504. A colleague runs the GWAS once, finds nothing at 5 × 10<sup>−8</sup> and concludes the pipeline is broken. What do you say?</summary>
+
+The expected power is about 0.34 (non-centrality $2504 \times 0.01/0.99 = 25.3$ against a threshold of $\chi^2_1 = 29.7$), so a miss is the expected outcome in about two runs out of three. Check the pipeline with a larger effect (2%, power about 0.96) or a larger sample before concluding that it is broken; also check $\lambda_{GC}$ and the QQ plot for signs of a real fault.
+</details>
+
+<details>
+<summary>5. A collaborator in another country asks for the individual-level genotypes of your Vietnamese cohort by e-mail "for a quick check". What do you do?</summary>
+
+Do not send them. Check the consent categories, the data access agreement and the cross-border transfer rules; route the request through the data access committee or the cohort's governance process, with a project description and a named list of users. If the need is a quick check, offer summary statistics or a run inside your own environment (the workflow travels, the data stay), after confirming that these are permitted.
+</details>
+
+<details>
+<summary>6. Why does the Data Use Ontology matter for a lab that is not itself a data repository?</summary>
+
+It lets you record consent limits in a machine-readable form on each dataset, so that a later request (new project, new collaborator, commercial partner) can be checked against the limit before any data move, rather than depending on someone's memory of a consent form.
 </details>

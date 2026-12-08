@@ -99,6 +99,87 @@ This structure is why installing a module (`nf-core modules install fastp`) give
 
 **Pitfalls.** Running out of disk in `work/` halfway through a cohort; a Slurm queue whose time limit is shorter than the longest task (set `time` per label); mixing reference files from different builds between steps; `-resume` not resuming because the pipeline was run from a different directory or the work directory was on scratch that has been purged.
 
+### 2.2 Migrating to Nextflow 26.04: strict syntax
+
+Nextflow 26.04 was [released on 29 April 2026](https://docs.seqera.io/nextflow/migrations/26-04). The main change for existing pipelines is that the **strict syntax parser is on by default**: the checks that `nextflow lint` used to do are now applied by `nextflow run`. The old parser can be re-enabled with `export NXF_SYNTAX_PARSER=v1`, but the Nextflow documentation says the legacy parser will eventually be removed, and new language features (records, static typing) work only with the strict parser. nf-core followed: [nf-core/tools 4.0.0](https://nf-co.re/blog/2026/tools-4_0_0) makes the pipeline template strict-syntax compliant and raises the minimum Nextflow version to 25.10.4.
+
+What the strict parser rejects is "arbitrary Groovy": the parser accepts only a defined subset. The documented patterns that matter most in practice:
+
+| Removed or changed | Replace with |
+|---|---|
+| `import` declarations | Fully qualified class name at the point of use |
+| Class declarations | Standalone functions; custom types in `lib/` |
+| Top-level statements mixed with `process`/`workflow` blocks | Put statements inside the entry `workflow { }` |
+| Assignments inside expressions, `x++` in an argument | Separate statement, `x += 1` |
+| `for` and `while` loops | Higher-order functions (`each`, `collect`, `findAll`) |
+| `switch` statements | `if` / `else if` chains |
+
+**Before and after.** A typical pre-26.04 fragment, and its strict-syntax equivalent:
+
+```groovy
+// Before: legacy parser accepted this
+import groovy.json.JsonSlurper
+
+def modules = ['tin', 'read_distribution']
+for (m in modules) {                 // loop
+    if (params.skip.contains(m)) modules.remove(m)
+}
+switch (params.aligner) {            // switch
+    case 'bwa':  tool = 'bwa-mem2'; break
+    default:     tool = 'minimap2'
+}
+def meta = new JsonSlurper().parseText(file(params.meta).text)
+```
+
+```groovy
+// After: strict syntax
+workflow {
+    def modules = ['tin', 'read_distribution']
+    modules.each { m ->
+        if (params.skip.contains(m)) modules.remove(m)
+    }
+    def tool = params.aligner == 'bwa' ? 'bwa-mem2' : 'minimap2'
+    def meta = new groovy.json.JsonSlurper().parseText(file(params.meta).text)
+}
+```
+
+Run `nextflow lint .` before upgrading: it lists every offending line with a message, and the VS Code Nextflow extension shows the same errors as you type.
+
+**Command-line parameters are now strings.** With the legacy parser, `--n_threads 8` became an integer and `--skip_qc false` a boolean. Under the strict parser every `--param` given on the command line arrives as a **string**, which is why pipelines that validate types with nf-schema started failing after upgrade with messages of the form "Value is [string] but should be [boolean]" (see the nf-core post [Why parameters are strings all of a sudden](https://nf-co.re/blog/2026/parameter-types)). The documented fixes, in order of preference: (1) put parameters in a JSON or YAML file and use `-params-file params.yml`, which keeps types; (2) for pipeline developers, declare a typed `params { }` block; (3) nf-schema 2.7.2 or later coerces types during validation, but it does not write the coerced values back into `params`, so arithmetic on `params.my_int` can still see a string.
+
+**Records and static typing (preview).** 26.04 adds *records*, named-field alternatives to tuples, and typed processes and workflows behind the `nextflow.enable.types` feature flag:
+
+```groovy
+// tuple: position matters, a swap of fastq_1/fastq_2 is silent
+input: tuple val(id), path(fastq_1), path(fastq_2)
+
+// record: fields are named and checked before the run starts
+record Sample {
+    id: String
+    fastq_1: Path
+    fastq_2: Path?
+}
+```
+
+Treat this as a preview feature: the first preview's syntax already changed between 25.10 and 26.04 (for example `nextflow.preview.types` became `nextflow.enable.types`), so pin the Nextflow version in CI while you experiment. Also note one cache-breaking change in 26.04: maps are now hashed by keys and values, so any process with a map input re-runs on the first `-resume` after upgrading.
+
+**Migration checklist.** (1) Pin the current version and get the test suite green; (2) `nextflow lint .` and fix errors by category from the table above; (3) switch CI to a params file instead of CLI parameters; (4) run `-profile test` on both 25.10.x and 26.04; (5) expect one full re-run of map-input tasks; (6) only then try typed workflows.
+
+### 2.3 Workflow design patterns
+
+Most pipelines are combinations of a small number of patterns. Naming them helps when deciding where a step belongs.
+
+| Pattern | Use when | Example |
+|---|---|---|
+| Fan-out per sample | Samples are independent | FASTP, alignment, per-sample gVCF |
+| Scatter-gather by interval | One sample is too slow as a single job, or memory scales with genome size | HaplotypeCaller by 50 genomic intervals, then merge |
+| Fan-in / cohort step | A result needs all samples at once | Joint genotyping, GRM construction, MultiQC |
+| Conditional branch | The step depends on data type or a flag | Short-read versus long-read aligner chosen from the samplesheet |
+| Checkpoint and publish | A product is reused by other projects | Publish the CRAM and gVCF, not the BAM intermediates |
+| Wrap an engine | The step has its own parallelism | One process that launches a Spark or Hail job |
+| Pin and snapshot | Results must be reproducible years later | Container digest, checksummed reference, nf-test snapshot |
+| Fail-fast validation | Bad input is cheaper to reject early | nf-schema samplesheet validation before any task runs |
+
 ## 3. Advanced
 
 - **Testing.** nf-test snapshot tests on a small fixture, run in CI on every change; `nextflow lint` for strict syntax. A snapshot test fixes the md5 of outputs, so an unintended change in a tool version shows up as a failing test rather than as a different result six months later.
@@ -107,11 +188,51 @@ This structure is why installing a module (`nf-core modules install fastp`) give
 - **Distributed engines.** Spark/Hail jobs do their own parallelism; wrap one as a single Nextflow process rather than reimplementing Spark inside Nextflow. Use Nextflow for the per-sample fan-out and Spark for the cohort-level step — the division in the second worked example above.
 - **Cost.** On cloud batch, spot or preemptible instances cut cost substantially but are reclaimed mid-task; combine them with retries on a non-spot queue (`errorStrategy` switching the queue on attempt 2), and keep intermediate data in the same region as the compute to avoid egress charges.
 
+### 3.1 Provenance and reproducibility in practice
+
+Reproducibility has four layers, and a pipeline is only as reproducible as the weakest one:
+
+1. **Code**: a Git tag or commit; for a shared pipeline, `nextflow run org/pipeline -r <tag>`, not `-r main`.
+2. **Software**: a container referenced by an immutable **digest** (`image@sha256:…`), because a tag such as `:1.2` can be re-pushed. nf-core records the exact container of every process in the software-versions file.
+3. **Reference and resource data**: genome FASTA, annotation, known-sites VCFs. Record a checksum (md5 or sha256) of each file, or use a manager that does. Refgenie ([Stolarczyk et al. 2020](https://doi.org/10.1093/gigascience/giz149)) manages reference assets with names, versions and checksums; the GA4GH refget standard identifies a sequence by a digest of its bases, so two files that differ by one contig name or one masked region are detected rather than silently mixed.
+4. **Parameters and environment**: the full resolved configuration (`nextflow config`) and the samplesheet, saved with the run.
+
+**Provenance packaging.** An RO-Crate ([Soiland-Reyes et al. 2022](https://doi.org/10.3233/ds-210053)) is a directory with a `ro-crate-metadata.json` file that describes what was run, on which inputs, producing which outputs, in machine-readable form. nf-core pipelines now ship an RO-Crate metadata file in the template (it appears in the 4.0.0 merge-conflict guidance). Registering a workflow in WorkflowHub ([Gustafsson et al. 2025](https://doi.org/10.1038/s41597-025-04786-3)) gives it a DOI and a citable, FAIR record.
+
+**Testing in CI.** nf-test ([Forer et al. 2025](https://doi.org/10.1093/gigascience/giaf130)) runs a pipeline or module on a fixture and asserts on outputs: file existence, a snapshot of checksums, or content assertions. For genomic outputs prefer assertions on *content* (variant count within a range, a known truth variant present) over whole-file md5 where tools embed timestamps or command lines in headers. Run the suite on every pull request, and run it once on a schedule so that an upstream change in a base image shows up as a failing job rather than as a changed result.
+
+**Pitfall.** A container pinned by digest and a reference pinned by checksum still give different results if a tool's output depends on thread count (some aligners and variant callers are not deterministic across `--threads`). Fix the thread count in the test profile and say so in the methods.
+
+### 3.2 Scaling patterns: scatter-gather, Spark and cost
+
+> **Worked example: scatter-gather by genomic interval.** One 30× WGS sample takes 24 CPU-hours for variant calling as a single job. Split the genome into 50 intervals of similar size. Each shard does $24/50 = 0.48$ h of work plus 0.1 h of fixed overhead (container start, reading the reference index, loading known sites), so a shard takes $0.48 + 0.1 = 0.58$ h and the 50 shards together use $50 \times 0.58 = 29$ CPU-hours, an increase of $(29-24)/24 = 21\%$. Gathering the 50 partial gVCFs adds 0.2 h. If all shards run at once, wall time is $0.58 + 0.2 = 0.78$ h, a speed-up of $24/0.78 = 30.8\times$ for one sample. Now the cohort: 200 samples cost $200 \times 29 = 5{,}800$ CPU-hours. With 400 concurrent slots that is $5800/400 = 14.5$ h; the unsplit version (4,800 CPU-hours, one 24 h job per sample, all 200 running at once) takes 24 h. Scattering therefore cuts latency but costs 21% more CPU; it pays when slots are limited or one sample must finish quickly, not when you only care about throughput on an idle cluster. The overhead term sets the optimum: with 200 intervals the shard is $0.12 + 0.1 = 0.22$ h but total CPU rises to 44 h per sample, so more shards past a point only add cost.
+
+**Choosing the interval scheme.** Equal-length intervals give unequal work (centromeres and satellites are cheap, segmental duplications are costly); balance by non-N bases or by a previous run's per-interval times. Cut intervals at gaps rather than within genes, and for joint calling keep the *same* interval list for every sample.
+
+**Spark, Hail and GLOW for cohort steps.** When the cohort step is serial or needs all genotypes in memory, hand it to an engine that distributes by variant rather than by sample: Hail for MatrixTable-style GWAS and QC, Spark-based tools for variant-level queries, and the GLOW toolkit for Spark-native regression. Wrap the job as one Nextflow process (as in the Advanced section above) and let it write a Parquet, Zarr or Hail table that later steps read. The practical test for switching: if your serial step takes more than the rest of the pipeline combined (the 20 h joint step in the first example), it is the place to move.
+
+> **Worked example: cost on cloud.** Assume, for illustration only, USD 0.04 per vCPU-hour on demand and USD 0.015 on spot. The 5,800 CPU-hour cohort costs $5800 \times 0.04 = 232$ USD on demand and $5800 \times 0.015 = 87$ USD on spot. If 15% of shards are reclaimed and each loses on average half a shard of work, the expected extra work is $0.15 \times 0.5 = 7.5\%$, so the spot cost becomes $87 \times 1.075 = 93.5$ USD. Spot remains about 60% cheaper provided shards are short, which is another argument for scattering: a reclaimed 0.58 h shard wastes minutes, a reclaimed 24 h job wastes a day. Storage and egress usually exceed this compute figure for long-lived cohorts; delete intermediates and keep data and compute in one region.
+
+
 ## 4. Future directions (2024–2026)
 
 - **Static typing** in Nextflow: typed inputs, outputs and records, checked before a run starts (on the 26.x roadmap; requires the strict parser).
 - Containers built per module by Seqera for nf-core.
 - LLM-assisted pipeline writing. Treat generated workflow code as untrusted until it passes tests on real data.
+
+### 4.1 Research directions
+
+- **Typed, self-checking pipelines.** Records and typed workflows (preview in 26.04) move interface errors from run time to start-up. The open question is how quickly the nf-core module library converts: nf-core has announced work on types and records for modules.
+- **Native modules from a registry.** 26.04 adds `nextflow module install/run` against a Nextflow registry that mirrors nf-core modules, which makes a single step a runnable unit.
+- **Benchmarking as a first-class pipeline output.** Truth-set comparisons (GIAB and HG002-style benchmarks, hap.py or vcfdist) run inside CI, so that a tool update is accepted only if the benchmark does not regress. nf-core has started a benchmarking special interest group.
+- **Federated execution.** Moving the workflow to the data through GA4GH WES/TES, for cohorts that cannot leave a country or a trusted research environment.
+- **Provenance by default.** RO-Crate emission from every run, with WorkflowHub registration at release.
+
+### 4.2 Applications
+
+- **Clinical genomics.** Locked pipeline versions, signed containers and nf-test regression suites are the evidence a laboratory needs for validated clinical workflows; the unit of validation is the pipeline tag plus the container digests.
+- **Population cohorts.** Biobank-scale WGS (chapter on genetic variation) is run as per-sample scatter-gather plus a distributed cohort step. Regional cohorts such as VN1K follow the same design at smaller scale; the engineering lessons (resume, interval scatter, pinned references) transfer unchanged.
+- **Core facilities.** One reviewed pipeline version per project type, a params file kept with each delivery, and a scheduled CI run to catch upstream drift ([chapter 13](../learning/#3-running-a-bioinformatics-core)).
 
 ## 5. Exercises
 
@@ -137,4 +258,22 @@ Every task using that container, and everything downstream of them, because the 
 <summary>4. Why is a `-profile test` run worth the few minutes it takes?</summary>
 
 It exercises the whole graph and pulls every container on tiny inputs, so configuration errors (profiles, permissions, missing images, schema problems) surface in minutes instead of after hours of real data.
+</details>
+
+<details>
+<summary>5. A pipeline fails after upgrading to Nextflow 26.04 with "Value is [string] but should be [boolean]" for `--skip_qc false`. Why, and what is the most robust fix?</summary>
+
+Under the strict syntax parser every parameter given on the command line is a string; the legacy parser inferred the type. The most robust fix is to supply parameters in a YAML or JSON file with `-params-file`, which preserves booleans and numbers. Upgrading nf-schema to 2.7.2 or later also coerces types during validation, but it does not write the coerced value back into `params`.
+</details>
+
+<details>
+<summary>6. Variant calling takes 18 CPU-hours per sample unsplit. You scatter it into 36 shards with 0.15 h of fixed overhead each and 0.25 h of gathering. Compute the per-sample wall time with all shards in parallel, the total CPU-hours and the speed-up.</summary>
+
+Work per shard: $18/36 = 0.5$ h; shard time $0.5 + 0.15 = 0.65$ h. Wall time $= 0.65 + 0.25 = 0.90$ h. Total CPU $= 36 \times 0.65 = 23.4$ h (30% more than 18 h). Speed-up $= 18/0.90 = 20\times$.
+</details>
+
+<details>
+<summary>7. Name three things that can make two runs of the same pipeline tag give different results, and how you would pin each.</summary>
+
+(1) A container tag re-pushed upstream: pin by digest. (2) A reference or known-sites file replaced under the same name: record and check a checksum, or use a reference manager with versioned assets. (3) Non-determinism from thread count or an unseeded random step: fix threads and seeds in the test profile and compare on content assertions. Also acceptable: a different Nextflow version (pin it) or a changed samplesheet (save it with the run).
 </details>

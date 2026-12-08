@@ -108,6 +108,44 @@ Duplication is high in RNA-seq for a good reason (highly expressed genes); do no
 - Treating technical replicates as biological replicates.
 - Filtering genes with a rule that depends on the condition labels.
 
+### 2.3 Quantification in depth
+
+**Two ways to count.** *Alignment-based counting* aligns reads to the genome with a splice-aware aligner (STAR), then assigns each read to a gene with featureCounts ([Liao et al. 2013](https://doi.org/10.1093/bioinformatics/btt656)) or HTSeq ([Anders et al. 2014](https://doi.org/10.1093/bioinformatics/btu638)). Each read is a whole integer count for one gene; reads overlapping two genes or several isoforms are either dropped as ambiguous or assigned by a rule. This is simple, robust and gives a BAM, but it cannot say *which isoform* a read came from. *Selective alignment* (Salmon; kallisto uses pseudoalignment) maps reads to the transcriptome only, keeps every compatible transcript for each read and then estimates abundances statistically. [Srivastava et al. 2020](https://doi.org/10.1186/s13059-020-02151-8) showed that the mapping method itself changes transcript abundance estimates, which is why Salmon's selective alignment (with decoy sequences from the genome) is preferred to naive transcriptome mapping.
+
+| | featureCounts / HTSeq | Salmon / kallisto |
+|---|---|---|
+| Input | Genome BAM (STAR) | FASTQ (or transcriptome BAM) |
+| Unit counted | Reads per gene | Estimated fragments per transcript |
+| Multi-isoform reads | Dropped or assigned by rule | Shared by an EM algorithm |
+| Gives transcript-level estimates | No | Yes (needed for DTU, isoform switching) |
+| Outputs useful for QC, variants | Yes (BAM) | No |
+| Typical use | Gene-level DE with BAM-based QC | Gene- or transcript-level DE, fast, low memory |
+
+Use both only through nf-core/rnaseq (STAR then Salmon): you get BAM-based QC and the better estimates.
+
+**Equivalence classes.** Many reads are compatible with exactly the same set of transcripts. Salmon groups them: all reads compatible with {A} form one class, those compatible with {A, B} another. The EM algorithm then works on a few class counts rather than millions of reads. Each class $c$ has a count $n_c$ and a set of compatible transcripts. The EM iterates two steps: (E) divide each class count among its transcripts in proportion to the current abundance per base, $\alpha_t / \ell_t$; (M) sum the shares to give new transcript read estimates $\alpha_t$. Here $\ell_t$ is the *effective length* (transcript length minus the mean fragment length, so a transcript is penalised for positions where a fragment cannot start). The real Salmon likelihood also includes fragment-length, positional and GC bias terms; the example below keeps only length.
+
+> **Worked example: one EM step for two transcripts sharing reads.** Transcript A has effective length $\ell_A = 900$ and B has $\ell_B = 1900$. There are 120 fragments in three classes: 60 compatible only with A, 20 only with B, and 40 compatible with both. Start with $\alpha_A = \alpha_B = 60$.
+>
+> 1. Rates: $\alpha_A/\ell_A = 60/900 = 0.0667$ and $\alpha_B/\ell_B = 60/1900 = 0.0316$.
+> 2. E step for the shared class: A gets $0.0667/(0.0667+0.0316) = 0.679$ of the 40 fragments (27.14) and B gets 0.321 (12.86).
+> 3. M step: $\alpha_A = 60 + 27.14 = 87.14$ and $\alpha_B = 20 + 12.86 = 32.86$.
+> 4. Repeat. After iteration 2: 93.94 and 26.06; iteration 3: 95.35 and 24.65; iteration 5: 95.69 and 24.31. The fixed point is $\alpha_A = 95.71$, $\alpha_B = 24.29$.
+>
+> The shared reads end up mostly on A because A is the shorter transcript with more unique evidence, so a given read is more likely to come from it. Counting unique reads only would give 60 and 20; splitting shared reads evenly would give 80 and 40. Converting to TPM (rate $\alpha_t/\ell_t$, rescaled to sum to $10^6$) gives 892,670 for A and 107,330 for B.
+
+**tximport and the length offset.** Transcript-level estimates are summed to genes with tximport ([Soneson et al. 2015](https://doi.org/10.12688/f1000research.7563.2)). The problem it solves is that a gene's average transcript length changes between samples when isoform usage changes, so raw summed counts confound expression with length. tximport therefore supplies the DESeq2 or edgeR model with a gene-by-sample **offset** built from the average transcript length per sample, divided by its geometric mean across samples.
+
+> **Worked example: why the offset matters.** A gene has isoform 1 (1,000 bp) and isoform 2 (3,000 bp). In sample 1 the abundance fractions are 80% and 20%; in sample 2 they are 20% and 80%. Both samples have 1,000 counts for the gene.
+>
+> 1. Average length: sample 1 = $0.8 \times 1000 + 0.2 \times 3000 = 1400$ bp; sample 2 = $0.2 \times 1000 + 0.8 \times 3000 = 2600$ bp.
+> 2. Geometric mean: $\sqrt{1400 \times 2600} = 1907.9$ bp. Offsets (length / geometric mean): 0.734 and 1.363.
+> 3. Length-aware expression is count / length: $1000/1400 = 0.714$ and $1000/2600 = 0.385$, a 1.86-fold decrease ($\log_2 = 0.89$) in sample 2.
+>
+> A model on raw counts sees no change. With the offset, DESeq2 correctly reports a decrease of roughly 1.86-fold: the same number of reads came from a longer transcript, so fewer molecules were present. This is the case for using tximport rather than rounding TPM or counts yourself.
+
+**Decision rule.** Use alignment-based counts when a BAM is needed anyway (variant calling, allele-specific expression, fusion calling) and isoforms do not matter. Use Salmon plus tximport as the default for DE, and always for transcript-level questions. Check strandedness (Salmon `--libType A` infers it; featureCounts needs `-s 0/1/2` set correctly, and a wrong value silently halves or empties counts).
+
 ## 3. Advanced
 
 ### 3.1 The negative binomial model
@@ -157,15 +195,115 @@ Two families of tests ask whether a pathway, not a gene, responds:
 
 Differential transcript usage (DRIMSeq, DEXSeq on Salmon output) and event-level splicing with rMATS ([Shen et al. 2014](https://doi.org/10.1073/pnas.1419161111)) answer different questions from gene-level DE: a gene can keep its total output while switching isoform. Long-read RNA-seq identifies full-length isoforms directly. The LRGASP consortium ([Pardo-Palacios et al. 2024](https://doi.org/10.1038/s41592-024-02298-3)) found that longer, more accurate reads identify transcripts better, while quantification was still more accurate from greater read depth, which short reads provide more cheaply.
 
+**Three tools, three questions.**
+
+- **DEXSeq** ([Anders et al. 2012](https://doi.org/10.1101/gr.133744.111)) tests *differential exon usage*: for each exon bin it asks whether the share of the gene's reads changes between conditions (a negative binomial model with a condition-by-exon interaction). The Salmon-based DTU workflow of [Love et al. 2018](https://doi.org/10.12688/f1000research.15398.3) runs DRIMSeq filtering, DEXSeq testing and stageR to control the false discovery rate at gene and transcript level together. Use it when you want transcript-level conclusions and trust the annotation.
+- **rMATS** tests *annotated event types* (skipped exon, alternative 5′/3′ splice site, mutually exclusive exons, retained intron) via the change in percent spliced in, $\Delta\psi$. Use it for a clean, interpretable event list; it needs the BAM from a splice-aware aligner.
+- **LeafCutter** ([Li et al. 2017](https://doi.org/10.1038/s41588-017-0004-9)) is annotation-free: it clusters overlapping introns from split reads and tests the intron proportions within each cluster with a Dirichlet-multinomial model. Use it when annotation is incomplete, or for splicing QTL (sQTL) mapping at population scale, because the intron-usage phenotype is easy to feed to QTL tools.
+
+A pitfall shared by all three: a splicing change inferred at low coverage is unreliable. Require a minimum number of junction reads per sample (often 10 or more) before testing, and confirm top hits visually (Sashimi plots) in the BAM.
+
+### 3.7 Long-read RNA-seq and isoforms
+
+{{< figure src="images/guide/g3_isoform.png" caption="**Fig. 3.6 | Short and long reads resolve isoforms differently.** A gene with four exons (E1–E4) makes isoform A (E1–E2–E4) and isoform B (E1–E3–E4). Short reads that fall inside a shared exon fit both isoforms; only reads spanning an informative junction (here E1–E2) separate them, so abundances are estimated statistically from all compatible reads. One long read covers the whole molecule and identifies isoform B directly. Schematic." >}}
+
+Short reads (100–150 bp) see only fragments of a transcript, so full-length isoforms must be inferred (Fig. 3.6). Long-read platforms sequence the whole molecule:
+
+| Protocol | What is read | Strengths | Limits |
+|---|---|---|---|
+| PacBio Iso-Seq | Full-length cDNA, circular consensus (HiFi) reads | High per-read accuracy, clean splice junctions | Lower throughput per run, so costly per sample; Kinnex concatenates cDNA fragments to raise the number of reads per run |
+| ONT cDNA | Full-length cDNA, nanopore | High throughput, low cost, portable | Higher raw error rate than HiFi; template-switching artefacts |
+| ONT direct RNA | The RNA molecule itself, no reverse transcription or PCR | No RT or amplification bias; reads modifications (m6A and others); poly(A) length | Needs more input RNA, lower yield, 3′ end truncation |
+
+The LRGASP consortium ([Pardo-Palacios et al. 2024](https://doi.org/10.1038/s41592-024-02298-3)) generated more than 427 million long reads from cDNA and direct RNA datasets of human, mouse and manatee and let developers compete. Its main findings: libraries with longer, more accurate reads gave more accurate transcript *identification* than libraries with more reads; *quantification* improved with read depth, so it remained limited in long-read data relative to deep short-read data; in well-annotated genomes, reference-based tools did best; and for rare or novel transcripts, or reference-free analysis, orthogonal data and replicates are advised.
+
+**Tools.** Bambu ([Chen et al. 2023](https://doi.org/10.1038/s41592-023-01908-w)) discovers and quantifies transcripts using a context-aware model that learns from the annotation. IsoQuant ([Prjibelski et al. 2023](https://doi.org/10.1038/s41587-022-01565-y)) assigns reads to known and novel isoforms using intron graphs. FLAIR corrects splice junctions and calls isoforms from long-read alignments; StringTie2 ([Kovaka et al. 2019](https://doi.org/10.1186/s13059-019-1910-1)) assembles them. **SQANTI3** ([Pardo-Palacios et al. 2024](https://doi.org/10.1038/s41592-024-02229-2); first version [Tardaguila et al. 2018](https://doi.org/10.1101/gr.222976.117)) classifies each detected isoform against the annotation:
+
+| SQANTI3 category | Meaning | Treat as |
+|---|---|---|
+| FSM, full splice match | All junctions match a reference transcript | Known isoform |
+| ISM, incomplete splice match | Consecutive subset of a reference transcript's junctions | Often a 5′ fragment (degradation), check carefully |
+| NIC, novel in catalogue | New combination of known donors and acceptors | Plausible novel isoform |
+| NNC, novel not in catalogue | Uses at least one new donor or acceptor | Most novel and most error-prone |
+| Others | Genic genomic, antisense, fusion, intergenic, genic intron | Frequently artefacts or non-coding events |
+
+SQANTI3 also flags likely artefacts (reverse-transcriptase template switching, non-canonical junctions near short repeats, lack of short-read junction support, no CAGE or polyA support), and its rule-based or machine-learning filters should be applied before any "novel isoform" claim. **Practical rule:** use long reads for isoform discovery and splice-junction structure, and short reads (or deep long-read data with replicates) for quantitative differential expression; combine them when both matter.
+
+### 3.8 Power analysis and sample size
+
+**Why replicates beat depth.** For a gene with mean count $\mu$ and dispersion $\alpha$, the variance of one log-count is approximately $1/\mu + \alpha$ (delta method on the NB variance $\mu + \alpha\mu^2$). Averaging over $n$ replicates divides it by $n$. The standard error of the log fold change between two groups of $n$ is therefore
+
+$$
+\mathrm{SE} \approx \sqrt{\frac{2\,(1/\mu + \alpha)}{n}} .
+$$
+
+Depth raises $\mu$ and shrinks only the $1/\mu$ part. The biological term $\alpha$ is untouched by depth and falls only with $n$.
+
+> **Worked example: power of a two-group test.** Gene mean $\mu = 50$ counts, $\alpha = 0.1$ (a biological coefficient of variation of about 32%), true fold change 2 ($\beta = \ln 2 = 0.693$), two-sided test at $p = 0.001$ ($z = 3.29$), Wald approximation.
+>
+> 1. $n = 3$ per group: $\mathrm{SE} = \sqrt{2 \times 0.12/3} = 0.283$. Power $= \Phi(0.693/0.283 - 3.29) = \Phi(-0.84) = 0.20$.
+> 2. $n = 6$: $\mathrm{SE} = 0.200$, power $= \Phi(3.47 - 3.29) = 0.57$.
+> 3. $n = 12$: power $= 0.95$.
+> 4. Double the depth at $n = 3$ ($\mu = 100$): power rises only from 0.20 to 0.23. Even infinite depth ($1/\mu \to 0$) caps it at 0.27, while doubling the replicates reaches 0.57.
+> 5. Sample size for 80% power: $n = 2(1/\mu + \alpha)(z_{\alpha/2} + z_\beta)^2/\beta^2$ with $z_{\alpha/2} + z_\beta = 3.29 + 0.84 = 4.13$ gives 8.5, so **9 per group** at $\mu = 50$. For a weakly expressed gene ($\mu = 10$) it is 15 per group; for $\mu = 200$ it is 8; for a 1.5-fold change at $\mu = 50$ it is 25.
+
+Fig. 3.7 plots the same formula over a range of replicates and depths: the curves for more replicates rise steeply, while extra depth flattens out quickly.
+
+{{< figure src="images/guide/g3_power.png" caption="**Fig. 3.7 | Replicates, not depth, limit power for a typical gene.** Power of a two-group Wald test for a twofold change at *P* < 0.001, from the approximation SE = √(2(1/μ + α)/*n*) with dispersion α = 0.1, as in the worked example. **a**, Power against replicates per group for mean counts of 10, 50 and 200; dashed line, 80% power. **b**, Power against sequencing depth (1× gives a mean count of 50) for 3, 6 and 12 replicates per group; dotted line, the limit for 3 replicates at infinite depth (0.27). Curves are computed from the formula, not simulated." >}}
+
+This is an approximation for one gene at a fixed $\mu$, $\alpha$ and a stringent per-gene threshold chosen to mimic multiple testing; it ignores dispersion shrinkage, which helps in practice. For planning, simulation-based tools model the whole transcriptome: PROPER ([Wu et al. 2015](https://doi.org/10.1093/bioinformatics/btu640)) simulates power from a pilot dataset's mean and dispersion distribution, and [Ching et al. 2014](https://doi.org/10.1261/rna.046011.114) give the corresponding analytic treatment; RNASeqPower ([Hart et al. 2013](https://doi.org/10.1089/cmb.2012.0283)) gives closed-form sample size estimates. Always take the dispersion from a pilot or a similar published cohort of the *same tissue and population*: dispersion in human cohorts is much larger than in cell lines, which is why [Schurch et al. 2016](https://doi.org/10.1261/rna.053959.115) numbers (yeast) are an optimistic lower bound for human studies.
+
+### 3.9 Analysis models
+
+| Model | Key assumption | Used for | Tools | Limits |
+|---|---|---|---|---|
+| NB generalised linear model (Wald or likelihood-ratio test) | Counts are NB with a mean-dependent dispersion shrunk to a trend | Gene-level DE with arbitrary designs | DESeq2, edgeR | Mis-calibrated at large $n$ with outliers ([Li et al. 2022](https://doi.org/10.1186/s13059-022-02648-4)) |
+| Quasi-likelihood F-test | As above, but the uncertainty of the dispersion is carried into an F distribution | Small experiments, stricter type I error | edgeR `glmQLFit` ([Law et al. 2016](https://doi.org/10.12688/f1000research.9005.3)) | Less power than the plain LRT when replicates are very few |
+| voom precision weights, then linear model | log-CPM is approximately normal; variance follows a smooth function of the mean | Complex designs, random effects, large $n$ | limma-voom, dream | Weak for very low counts |
+| Rank test | Exchangeable samples, no model | Large population cohorts | Wilcoxon rank-sum | No covariates; the smallest attainable p-value is limited when groups are small (4 vs 4 gives 0.029) |
+| EM over equivalence classes | Reads are drawn from transcripts in proportion to abundance and length | Transcript quantification, shared reads | Salmon, kallisto, RSEM | Depends on annotation completeness |
+| Dirichlet-multinomial / NB interaction | Isoform or intron proportions vary between groups | Differential transcript or intron usage | DRIMSeq, DEXSeq, LeafCutter | Needs enough coverage per feature |
+| Factor models (surrogate variables, RUV, ComBat) | Unwanted variation is low-rank or shifts mean and variance per batch | Batch and hidden-factor correction | sva, RUVSeq, ComBat-seq | Can remove real signal if the factor correlates with condition |
+| Permutation and rank statistics (GSEA) | Pathway genes sit at random in the ranking under the null | Pathway-level tests | GSEA, fgsea ([Korotkevich et al. 2016](https://doi.org/10.1101/060012), *preprint*) | Gene-label permutation ignores gene correlation; sample permutation needs several samples per group |
+| NB autoencoder for outliers | Most samples are controls; sample-specific covariation can be learned | Aberrant expression in a single patient | OUTRIDER | Needs tens of samples of the tissue (about 50 recommended) |
+
+**Which model when.** Fewer than about 10 samples per group: DESeq2 or edgeR (preferably quasi-likelihood). Complex or repeated-measure designs, or very many samples: limma-voom or dream. Hundreds of samples with non-normal outliers: a rank test, or voom with a permutation check. Pathway questions: ORA for a fixed gene list, GSEA when there is no natural cut-off (use the GSEA original method, [Subramanian et al. 2005](https://doi.org/10.1073/pnas.0506580102)). Transcript-level questions: Salmon plus DEXSeq or DRIMSeq, never gene-level DE.
+
+
 ## 4. Future directions (2024–2026)
 
 - Long-read isoform atlases per sample, and direct RNA sequencing that calls modifications (m6A, pseudouridine) in the same read.
 - Pantranscriptomes matched to pangenome haplotypes (HPRC Release 2, *preprint*), which reduce reference bias in allele-specific expression.
 - Read-level allele-specific expression on personal or graph genomes.
 
+### 4.1 Research directions
+
+- **Quantification from long reads.** LRGASP found identification solved better than quantification. The open problem is deeper, cheaper long-read data (Kinnex-style concatenation, higher-yield nanopore flow cells) and models that combine long-read structure with short-read depth.
+- **Calibrated testing in cohorts.** Rank tests, permutation and robust models for hundreds to thousands of samples, plus pseudobulk and cell-type deconvolution, to separate expression changes from composition changes.
+- **Splicing as a first-class phenotype.** Intron-usage and isoform QTLs, with annotation-free methods, explain disease variants that expression eQTLs miss.
+- **Ancestry-matched references.** Expression and splicing reference panels for under-represented populations, including Southeast Asian cohorts; No verified Vietnamese bulk RNA-seq cohort paper was found (OpenAlex, December 2026), so none is cited.
+- **Foundation models for expression.** Sequence-to-expression and expression foundation models are advancing quickly, but they are benchmarked mostly on European-ancestry data and should be treated as hypotheses until validated.
+
+### 4.2 Applications
+
+- **Rare-disease diagnosis.** When exome or genome sequencing finds no causal variant, RNA-seq of an accessible tissue can reveal aberrant expression, aberrant splicing and monoallelic expression. [Cummings et al. 2017](https://doi.org/10.1126/scitranslmed.aal5209) showed that RNA-seq improves the diagnostic yield in Mendelian disease; [Yépez et al. 2022](https://doi.org/10.1186/s13073-022-01019-9) described its clinical implementation with OUTRIDER ([Brechtmann et al. 2018](https://doi.org/10.1016/j.ajhg.2018.10.025)) for expression outliers and FRASER ([Mertes et al. 2021](https://doi.org/10.1038/s41467-020-20573-7)) for splicing outliers; FRASER 2.0 ([Scheller et al. 2023](https://doi.org/10.1016/j.ajhg.2023.10.014)) improves splicing detection with the intron Jaccard index. Results need a matched reference of control samples from the same tissue, and the diagnostic tissue (blood, fibroblasts) must express the gene of interest.
+- **Long-read clinical use.** Full-length reads resolve complex splicing and phase variants to isoforms. A 2026 study reports that HiFi long-read RNA sequencing improves diagnostics in rare disorders ([Jaramillo Oquendo et al. 2026](https://doi.org/10.1038/s41431-026-02042-9)); read the original paper for the cohort and yield before relying on it.
+- **Population-scale resources.** GTEx v8 ([GTEx Consortium 2020](https://doi.org/10.1126/science.aaz1776)) and the eQTL Catalogue ([Kerimov et al. 2023](https://doi.org/10.1371/journal.pgen.1010932)) provide uniformly processed expression, eQTL and transcript-level QTL data for colocalisation and fine-mapping. Check the GTEx portal for the current release before analysis.
+- **Population-specific analysis.** Applying a European reference to an Asian cohort changes gene models, isoform usage and variant effects. Vietnamese long-read and genomics resources (for example VN1K) can supply population-matched references, but no verified published bulk RNA-seq application was found, so none is claimed.
+
 ## 5. Bridge to statistical genetics
 
 Expression is the classic molecular trait for QTL mapping. GTEx v8 ([GTEx Consortium 2020](https://doi.org/10.1126/science.aaz1776)) maps eQTLs across 49 tissues. **Colocalisation** ([coloc; Giambartolomei et al. 2014](https://doi.org/10.1371/journal.pgen.1004383)) asks whether a GWAS signal and an eQTL share one causal variant, giving posterior probabilities for five hypotheses: H0 no association, H1 GWAS only, H2 eQTL only, H3 two distinct causal variants, H4 one shared variant. A PP.H4 above 0.8 is the usual evidence of a shared signal. Most eQTL resources are of European ancestry, so colocalisation in East and Southeast Asian GWAS is often underpowered; ancestry-matched eQTL data are one of the clearest gaps.
+
+**Splicing QTLs and transcript-level QTLs.** Many GWAS signals act through splicing rather than total expression. sQTLs are mapped on intron-excision ratios from LeafCutter, and transcript-level QTLs on Salmon estimates; the eQTL Catalogue ([Kerimov et al. 2023](https://doi.org/10.1371/journal.pgen.1010932)) provides both. Run coloc separately for gene-level, transcript-level and splicing phenotypes: a signal absent from the gene-level eQTL can be present as an sQTL.
+
+**Practical checklist for eQTL mapping.**
+
+1. Normalise (TMM or DESeq2 size factors, then inverse-normal transform per gene), and remove hidden factors with PEER or principal components (typically tens of factors; more factors increase eQTL discovery until power is lost).
+2. Adjust for genotype principal components (ancestry), sex, batch and, for blood or tumour, cell-type proportions.
+3. Test variants within about 1 Mb of the transcription start site, with per-gene permutation to control the false discovery rate.
+4. Colocalise with the GWAS using coloc; PP.H4 above 0.8 supports a shared causal variant, but PP.H3 high means two distinct signals, not "no effect".
+5. For a trans-ancestry study, match the eQTL reference to the GWAS ancestry or use a fine-mapping method that models the reference LD of each population.
 
 ## 6. Exercises
 
@@ -191,4 +329,22 @@ $p \cdot 5/i$: 0.010, 0.025, 0.033, 0.375, 0.800. The running minimum leaves the
 <summary>4. All controls were extracted in March and all treated samples in June. What can you conclude?</summary>
 
 Nothing about treatment alone: extraction date and condition are confounded. Report it as a limitation, or re-run with a balanced design.
+</details>
+
+<details>
+<summary>5. Two transcripts, A (effective length 900) and B (1,900), start with 60 estimated fragments each. 40 fragments are compatible with both; 60 only with A and 20 only with B. What are the estimates after one EM iteration?</summary>
+
+Rates: 60/900 = 0.0667, 60/1900 = 0.0316. A gets 0.0667/0.0983 = 0.679 of the 40 shared fragments (27.14), B gets 12.86. New estimates: A = 60 + 27.14 = 87.14, B = 20 + 12.86 = 32.86. The estimate converges to about 95.7 and 24.3.
+</details>
+
+<details>
+<summary>6. How many replicates per group for 80% power to detect a 2-fold change for a gene with mean 50 and dispersion 0.1, at p = 0.001 (Wald approximation)? Would doubling depth help?</summary>
+
+$n = 2(1/50 + 0.1)(4.13)^2/0.693^2 = 8.5$, so 9 per group. Doubling depth to a mean of 100 gives $n = 2(0.01 + 0.1)(17.07)/0.4805 = 7.8$, i.e. 8: a small gain because the dispersion term, which depth cannot reduce, dominates.
+</details>
+
+<details>
+<summary>7. A gene has two isoforms of 1,000 bp and 3,000 bp. Count totals are equal in two samples, but the long isoform makes up 20% of the molecules in one sample and 80% in the other. Is the gene differentially expressed?</summary>
+
+Average lengths are 1,400 and 2,600 bp. Counts divided by length give 0.714 and 0.385, a 1.86-fold difference, so yes: fewer molecules in the second sample. Without a length offset a count-based model would see no change.
 </details>

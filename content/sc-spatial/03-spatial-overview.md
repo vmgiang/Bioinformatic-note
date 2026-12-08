@@ -53,3 +53,94 @@ Several practical points directly affect analysis.
 > [!WARNING] Caution: a slide is a batch
 >
 > Each slide and each instrument run is a batch. Putting all disease samples on slide A and all controls on slide B recreates exactly the confounded design of Fig. 6. Spatial data add one more layer: position on the slide. Edge effects in the capture area, folded tissue and detached regions should be recorded at the bench so they can be excluded during analysis.
+
+
+## 3.4 Spatial proteomics: CODEX, imaging mass cytometry and MIBI
+
+The three families above all read RNA. A fourth kind of spatial assay reads **protein**, with antibodies, and it is often the better choice when the question is about cell phenotype rather than transcription. The principle is always the same: antibodies carrying a detectable tag bind their targets in the section, the tag is read at every pixel, and the result is an image stack with one channel per protein. Cells are then segmented on the image and the channel intensities are summed per cell, giving a cell × protein table, which is analysed much like flow or mass cytometry data but with coordinates.
+
+| Method | Tag and readout | Typical plex | Lateral resolution | Notes |
+|---|---|---|---|---|
+| CODEX / PhenoCycler ([Goltsev et al. 2018](https://doi.org/10.1016/j.cell.2018.07.010)) | Antibodies carry DNA barcodes; fluorescent reporter oligos are hybridised, imaged and removed in cycles | Tens of markers (commonly 40–60); about 3 markers per cycle plus a nuclear stain | Optical, set by the objective and camera (a few tenths of a micrometre per pixel) | Fluorescence microscope, whole-slide areas, fast per cycle; repeated cycles can damage fragile tissue |
+| Imaging mass cytometry, IMC ([Giesen et al. 2014](https://doi.org/10.1038/nmeth.2869)) | Antibodies carry metal isotopes; a UV laser ablates the section pixel by pixel and the plume goes to a time-of-flight mass spectrometer | About 40 channels in common practice | About 1 µm (the laser spot) | No spectral overlap, no autofluorescence; slow, destructive, small regions of interest |
+| MIBI ([Angelo et al. 2014](https://doi.org/10.1038/nm.3488)) | Metal-tagged antibodies; a primary ion beam releases secondary ions that are read by a time-of-flight analyser | Tens of markers, similar to IMC | Sub-micrometre to about 1 µm depending on beam settings | Beam scanning, FFPE-compatible; small fields of view |
+
+**Why cyclic imaging and mass-based imaging both exist.** Fluorescence has a hard limit of about four to five colours per round because emission spectra overlap, so CODEX gets its plex by repeating rounds. With $m$ markers and $r$ reporter colours per cycle (the nuclear stain takes one channel in every cycle), the number of cycles is $\lceil m / r \rceil$. Mass-tag methods avoid the problem because isotope masses are well separated, but they pay with acquisition time and tissue destruction.
+
+> [!NOTE] Worked example: cycles for CODEX and acquisition time for IMC
+>
+> *CODEX.* A 40-marker panel with 3 reporter colours per cycle needs $\lceil 40/3 \rceil = 14$ cycles; a 50-marker panel needs 17; a 60-marker panel needs 20. Each cycle is a full hybridise–image–strip round, so panel size converts directly into days of instrument time and into cumulative tissue stress.
+>
+> *IMC.* Take a 1 mm × 1 mm region at 1 µm per pixel: $1000 \times 1000 = 10^6$ pixels. If the laser fires at an assumed 200 pixels per second, acquisition takes $10^6 / 200 = 5{,}000$ s $\approx 83$ min. A 500 µm × 500 µm region ($2.5 \times 10^5$ pixels) takes about 21 min. The slow rate is why IMC is used on selected regions of interest, and why tissue microarrays of many small cores are popular in IMC studies.
+
+**Protein or RNA? A decision rule.** Choose a protein panel when (i) the cell types of interest are defined by surface or nuclear markers that RNA captures poorly (CD3, CD8, PD-1 and other immune checkpoints, phospho-epitopes), (ii) you have a defined list of 40–60 targets and good validated antibodies, (iii) you need whole-slide cell maps with a robust, mature segmentation workflow, or (iv) the readout of interest is protein-level, such as a therapeutic target. Choose RNA when (i) the question is discovery (unknown programmes, rare states), (ii) the genes of interest have no good antibody, (iii) you need isoform- or variant-level information, or (iv) you want to integrate with an scRNA-seq atlas. mRNA and protein levels correlate only moderately across genes, so a missing transcript does not imply a missing protein and vice versa; the two readouts are complementary rather than interchangeable. In practice, many studies run a protein panel and an RNA assay on adjacent sections (Section 3.3) or use a method that reads both on one section (Section 3.5).
+
+**Pitfalls.** Antibody validation per tissue and per fixation is the main source of error: a clone that works for flow cytometry may fail on FFPE. Segmentation errors cause lateral spillover, where a bright marker from one cell appears to be expressed in its neighbour; the standard defence is to examine marker co-occurrence that is biologically impossible (for example CD3 and an epithelial cytokeratin on one cell) and to use the nuclear compartment for nuclear markers. Batch effects across slides and runs are as strong as in any other assay (the caution in Section 3.3 applies).
+
+## 3.5 Spatial multi-omics: chromatin, histones, protein and RNA on one section
+
+Spatial multi-omics measures a second layer on the same section, so the layers share exact coordinates and no alignment between sections is needed.
+
+- **Spatial ATAC-seq.** The tissue section is treated with Tn5 transposase loaded with adaptors, and the accessible chromatin fragments are tagged with barcodes of known position. [Deng et al. 2022](https://doi.org/10.1038/s41586-022-05094-1) used microfluidic barcoding to map chromatin accessibility in mouse and human tissues, and [Llorens-Bobadilla et al. 2023](https://doi.org/10.1038/s41587-022-01603-9) captured open chromatin on a slide with spot-array chemistry (the "solid-phase" spatial ATAC approach). Each pixel yields far fewer fragments than an RNA pixel yields UMIs, so the data are extremely sparse and analysis is done on peaks or on co-accessibility summaries.
+- **Spatial CUT&Tag and CUT&Tag–RNA.** Antibodies against a histone modification (H3K27me3, H3K27ac, H3K4me3) guide Tn5 to the modified nucleosomes in the tissue, so the readout is the epigenetic state at each pixel ([Deng et al. 2022](https://doi.org/10.1126/science.abg7216)). [Zhang et al. 2023](https://doi.org/10.1038/s41586-023-05795-1) co-profiled chromatin (ATAC-seq or CUT&Tag) and the transcriptome on the same section, which lets one ask whether a region that gains an active mark also gains expression.
+- **DBiT-seq and its variants.** Deterministic barcoding in tissue (DBiT-seq; [Liu et al. 2020](https://doi.org/10.1016/j.cell.2020.10.026)) lays two sets of parallel microfluidic channels across the section at right angles; each channel delivers a different barcode. A pixel is the crossing of channel $i$ of the first set and channel $j$ of the second, so its address is the barcode pair $(A_i, B_j)$, and two layers (mRNA and a panel of antibody-derived tags) can be barcoded in the same flow. Spatial-CITE-seq extends this to protein: [Liu et al. 2023](https://doi.org/10.1038/s41587-023-01676-0) mapped high-plex protein together with the whole transcriptome at cellular resolution.
+
+> [!NOTE] Worked example: pixels and area of a microfluidic barcoding grid
+>
+> With $n$ channels per direction of width $w$, the grid has $n^2$ pixels and covers $(n w)^2$. For $n = 50$ and $w = 50$ µm: 2,500 pixels over a $2.5 \times 2.5$ mm area (6.25 mm²), i.e. 2,500 barcode pairs for a pixel of 50 µm, similar to a Visium spot (diameter 55 µm, area $\pi \times 27.5^2 \approx 2{,}376$ µm²). For $n = 100$ and $w = 10$ µm: 10,000 pixels over $1.0 \times 1.0$ mm, a 10 µm pixel of about cell size but covering only 1 mm². Resolution and field of view therefore trade off directly through the number of channels the chip can carry.
+
+**Choosing a multi-omic method.** Use a chromatin method when the question is regulatory (which enhancers are active in a tissue domain), and an RNA-plus-protein method when phenotype and function are the question. Expect lower sensitivity per pixel than single-modality assays and plan sequencing accordingly. Most of these methods are specialised protocols, not commercial kits, so reproducibility across labs is still being established.
+
+## 3.6 Analysis models
+
+The statistical and machine-learning models used for spatial data fall into a few families. Later chapters give each in detail; this table is a map.
+
+| Model | Key assumption | Used for | Tools | Limits |
+|---|---|---|---|---|
+| Negative binomial GLM | Counts are overdispersed Poisson, mean depends on covariates (cell or spot size, condition) | Differential expression, spatial regression | glmGamPoi, DESeq2 on pseudobulk, scvi-tools | Ignores spatial correlation unless coordinates are modelled |
+| Gaussian process | Expression varies smoothly in space with a chosen kernel | Spatially variable genes | SpatialDE, SPARK | Cost grows with the number of units; kernel choice matters |
+| Moran's I / Geary's C | Spatial autocorrelation on a neighbour graph | Fast screening of spatially variable genes | Squidpy, Giotto | Depends on graph definition; no model of noise |
+| Markov random field / hidden Markov | A unit's domain label is likely to equal its neighbours' | Spatial domain detection | BayesSpace, Giotto HMRF | Fixed number of domains; assumes homogeneous smoothing |
+| Graph neural network or graph autoencoder | Local neighbourhood structure carries signal | Domain detection, imputation, integration | STAGATE, SpaGCN | Sensitive to hyperparameters; hard to interpret |
+| Deconvolution (NNLS, NB regression, hierarchical Bayes) | A unit is a non-negative mixture of reference cell-type profiles | Spot-based data (Visium) | RCTD, cell2location, SPOTlight | Needs a matched reference; reference mismatch biases proportions |
+| Cell segmentation network (CNN, transformer) | Nuclei or membranes are visible in an image channel | Imaging-based RNA, protein, H&E | Cellpose, StarDist, Mesmer | Errors propagate to every downstream result |
+| Marker-based or unsupervised clustering of cell × protein tables | Arcsinh-transformed intensities separate phenotypes | Spatial proteomics | FlowSOM, PhenoGraph | Spillover from neighbours creates false double-positives |
+| Joint latent-variable models | Shared factors explain several modalities | Spatial multi-omics integration | MultiVI, totalVI, MOFA+ | Different noise structures per modality; sparse ATAC layers |
+
+**Which model when.** Start with a count model (negative binomial) for any testing problem and add spatial structure only if the question is spatial; use Gaussian processes or Moran's I to ask which genes are spatially structured; use MRF or graph models to cut a section into domains; use deconvolution only for units larger than a cell; and use image-based segmentation plus per-cell tables for imaging data of any modality. Never cluster a protein table on raw intensities: transform first.
+
+## 3.7 Research directions and applications
+
+### 3.7.1 Research directions
+
+- **Whole-transcriptome imaging and subcellular maps.** CosMx WTx and Atera (Section 3.1) remove the panel limit of imaging methods; the open question is how sensitivity per gene compares with sequencing methods and how well the data support cell-level inference.
+- **Same-section multi-omics at scale.** Protein plus RNA, and chromatin plus RNA, on one section (Section 3.5) turn the problem of aligning adjacent sections into a data-integration problem with known coordinates.
+- **Benchmarks on adjacent sections.** Running several platforms on serial sections of the same block (Section 3.3) is becoming the standard way to compare sensitivity and specificity, for example Xenium 5K against Visium HD ([Long et al. 2025](https://doi.org/10.1186/s13046-025-03479-4)).
+- **Segmentation-free analysis.** Methods that model submicron data directly, such as FICTURE ([Si et al. 2024](https://doi.org/10.1038/s41592-024-02415-2)), sidestep cell boundaries.
+
+### 3.7.2 Applications
+
+- **Tumour microenvironment.** Protein panels map immune checkpoint expression and the spatial relationship of T cells to tumour cells, which is the clinical question behind most CODEX and IMC studies; RNA assays map tumour programmes and stromal states.
+- **FFPE archives.** The ability to use hospital FFPE blocks (Section 3.3) with probe-based sequencing or protein imaging opens retrospective cohorts with outcome data; this is the translational route to biomarker discovery.
+- **Regulatory biology of tissues.** Spatial chromatin methods are used on developing tissues, where domains change faster than a cell atlas can resolve.
+- **Asia and Vietnam.** No verified Vietnam-specific spatial-proteomics or spatial multi-omics dataset is cited here, because none could be confirmed at the time of writing.
+
+## 3.8 Exercises
+
+<details>
+<summary>Exercise 3.1. A CODEX panel has 48 markers and 4 reporter colours per cycle, one of which is always the nuclear stain. How many cycles?</summary>
+
+Three markers per cycle are available (4 colours minus the nuclear stain). Cycles $= \lceil 48/3 \rceil = 16$. If the nuclear stain is not counted against the reporters, it would be $\lceil 48/4 \rceil = 12$; the first reading is the one used in Section 3.4.
+</details>
+
+<details>
+<summary>Exercise 3.2. An IMC region is 700 µm × 400 µm at 1 µm per pixel and 200 pixels per second. How long does acquisition take?</summary>
+
+Pixels $= 700 \times 400 = 280{,}000$. Time $= 280{,}000 / 200 = 1{,}400$ s, which is about 23 min.
+</details>
+
+<details>
+<summary>Exercise 3.3. You want to know whether PD-1-positive T cells sit next to tumour cells in FFPE archive samples, and also whether tumour cells share a transcriptional programme. Which assays do you pick, and why?</summary>
+
+A protein panel (CODEX or IMC) answers the first question: PD-1, CD3 and a tumour marker are well-validated antibody targets and the readout is a cell map. For the second question, an RNA assay is needed: Visium HD (probe-based, FFPE) or an imaging panel. Run them on adjacent sections (Section 3.3), or choose a co-profiling method, and register the sections before comparing.
+</details>

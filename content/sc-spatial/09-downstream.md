@@ -57,6 +57,29 @@ Question: does the proportion of a cell type change between two groups? The trap
 
 **scCODA** ([Büttner et al. 2021](https://doi.org/10.1038/s41467-021-27150-6)) models this structure directly with a Bayesian Dirichlet-multinomial model and requires a reference cell type assumed to be unchanged. **Milo** ([Dann et al. 2022](https://doi.org/10.1038/s41587-021-01033-z)) avoids dependence on cluster boundaries: it defines overlapping neighbourhoods on the kNN graph, counts the cells of each sample in each neighbourhood, and tests with an NB model in which the donor is the replicate. Both need enough donors per group; with three donors per group only very large changes are detectable.
 
+**Why compositional models are needed: a three-type example.** The two-type example above hides a second problem: with more types, the *unchanged* types look like they change in different directions. Take three types with these counts:
+
+| | A | B | C | Total |
+|---|---|---|---|---|
+| Control | 500 | 300 | 200 | 1,000 |
+| Disease | 1,500 | 300 | 200 | 2,000 |
+
+Proportions: control 0.50 / 0.30 / 0.20; disease 0.75 / 0.15 / 0.10. A naive per-type test on proportions reports B and C as "halved" (0.30 to 0.15 and 0.20 to 0.10) although their cell numbers did not change; only A truly expanded (500 to 1,500, a 3-fold increase). Two quantities help:
+
+1. The **log-ratio between two types** cancels the shared denominator: $\ln(B/C) = \ln(300/200) = 0.405$ in both groups, so B and C are correctly seen as unchanged relative to each other. $\ln(A/B)$ rises from $\ln(500/300) = 0.511$ to $\ln(1500/300) = 1.609$.
+2. The **centred log-ratio** (CLR) divides each count by the geometric mean of all types before taking logs. For B it moves from $-0.035$ to $-0.401$ even though B is unchanged, because the geometric mean now includes the expanded A. CLR values are therefore not absolute changes either: they are changes *relative to the average type*.
+
+Consequence: a compositional test can only say "A increased relative to B and C", and a claim about an absolute change needs an anchor (a reference type assumed stable, as in scCODA; a spike-in; or an independent count such as flow cytometry or total cell counts per tissue mass). If many types change, choosing the wrong reference reverses conclusions. Fig. 21 shows both effects.
+
+{{< figure src="images/sc-spatial/composition-logratio.png" caption="**Fig. 21 | A change in one cell type shifts the proportions of all the others.** Worked example from this section: cell type A expands from 500 to 1,500 cells while B (300) and C (200) do not change. **a**, Proportions per sample: B and C appear to halve. **b**, Log-ratios computed from the counts: ln(B/C) is unchanged, ln(A/B) rises, and the centred log-ratio (CLR) of B falls although B is unchanged, because the geometric mean now includes the expanded type A. Values are computed from the example counts." >}}
+
+**Choosing a tool.**
+
+- **propeller** ([Phipson et al. 2022](https://doi.org/10.1093/bioinformatics/btac582)): transforms per-donor proportions (arcsine-square-root or logit) and applies limma moderated tests with donors as replicates. Fast, handles covariates and many groups; assumes enough cells per donor that proportions are well estimated.
+- **scCODA**: Dirichlet-multinomial model with a reference type; reports credible effects with a false-discovery control; slower on many types, and sensitive to the reference choice (try several and check that conclusions agree).
+- **Milo**: use when the change is *within* a cluster (for example only the activated tail of a T-cell cluster expands) or when cluster boundaries are arbitrary. Neighbourhood tests are corrected with a spatial FDR that accounts for overlap.
+- Always show per-donor proportions as points, not only the model output. A significant result driven by one donor is a donor effect, not a condition effect.
+
 ## 9.3 Annotation: naming clusters
 
 Three approaches, usually combined:
@@ -66,6 +89,25 @@ Three approaches, usually combined:
 - **With a language model.** Give a cluster's marker list to an LLM and ask for the cell type; Hou and Ji reported high agreement with manual annotation across many tissues ([Hou & Ji 2024](https://doi.org/10.1038/s41592-024-02235-4)). Use it as a quick suggestion and always check against markers.
 
 Annotate hierarchically (major lineages first, subtypes second), use Cell Ontology names where possible, and accept an "unresolved" label rather than forcing a name.
+
+**Reference-based versus marker-based: when to use which.**
+
+| | Marker-based (manual or marker-score tools) | Reference-based (CellTypist, Azimuth, SingleR, scANVI) |
+|---|---|---|
+| Needs | Prior knowledge of markers | An annotated atlas of the same tissue and similar chemistry |
+| Strength | Transparent; works for novel tissues and rare states | Fast, reproducible, consistent label names across studies |
+| Weakness | Subjective; dropout makes single markers unreliable | Inherits the reference's errors, resolution and missing types; batch differences between query and reference |
+| Typical failure | Merging two lineages that share a marker | Forcing an unseen cell type into the nearest known one |
+
+Use a reference when a good one exists for the tissue, then check each label against two or three canonical markers on a dot plot. Use markers first when working on a tissue or disease state with no reference (tumour microenvironment, developing tissue). Azimuth ([Hao et al. 2021](https://doi.org/10.1016/j.cell.2021.04.048)) projects the query onto a curated reference and reports a mapping score; scANVI ([Xu et al. 2021](https://doi.org/10.15252/msb.20209620)) is semi-supervised, so it uses labelled reference cells to shape a latent space shared with unlabelled query cells and also gives per-cell label probabilities.
+
+**Confidence and unassigned cells.** Every reference method produces a score per cell; use it. Reference-based labels are not facts but predictions with a probability.
+
+> [!NOTE] Worked example: a low-margin call
+>
+> A query cell receives classifier probabilities of 0.46 (CD4 T cell), 0.41 (CD8 T cell) and 0.13 (NK cell). The top label wins, but the margin between the first and second is $0.46 - 0.41 = 0.05$, and the top probability is below 0.5. A rule of "call a label only if top probability is at least 0.5, otherwise mark Unassigned" (a common default in CellTypist's probability-match mode; check the current documentation of your tool version) leaves this cell Unassigned. Another cell with 0.91 / 0.06 / 0.03 has margin $0.91 - 0.06 = 0.85$ and is called CD4 T cell. If 15% of cells in one cluster are Unassigned and they cluster together, that is a hint of a state or cell type absent from the reference, not noise: re-cluster those cells and annotate by markers.
+
+Practical rules: report the fraction unassigned per cluster; compare predicted labels to cluster structure (a cluster that is 55% label X and 45% label Y is probably two populations, or an ambiguous reference boundary, and a majority-vote smoothing step would hide this); and do not use LLM-derived or reference-derived labels as ground truth for evaluating another annotation method.
 
 ## 9.4 Integration and batch correction
 
@@ -88,9 +130,9 @@ Evaluating integration requires two opposing groups of metrics: batch mixing and
 
 ## 9.5 Deep generative models: scVI and its family
 
-The classical pipeline makes separate choices for normalisation, batch correction and dimensionality reduction. **scVI** ([Lopez et al. 2018](https://doi.org/10.1038/s41592-018-0229-2)) replaces them with one probabilistic model, a variational autoencoder (VAE) ([Kingma & Welling 2013](https://doi.org/10.48550/arXiv.1312.6114)) whose likelihood is the negative binomial of Section [8.1]({{< relref "/sc-spatial/08-count-statistics.md#81-where-a-count-comes-from" >}}) (Fig. 21).
+The classical pipeline makes separate choices for normalisation, batch correction and dimensionality reduction. **scVI** ([Lopez et al. 2018](https://doi.org/10.1038/s41592-018-0229-2)) replaces them with one probabilistic model, a variational autoencoder (VAE) ([Kingma & Welling 2013](https://doi.org/10.48550/arXiv.1312.6114)) whose likelihood is the negative binomial of Section [8.1]({{< relref "/sc-spatial/08-count-statistics.md#81-where-a-count-comes-from" >}}) (Fig. 22).
 
-{{< figure src="images/sc-spatial/scvi.png" caption="**Fig. 21 | The scVI model.** The encoder maps the count vector *x*<sub>*n*</sub> of cell *n* and its batch *s*<sub>*n*</sub> to a distribution over a low-dimensional latent vector *z* (10–30 dimensions). The decoder maps *z* and the batch to expression fractions ρ<sub>*n*</sub>, so *z* need not encode batch; counts are modelled as negative binomial (optionally zero-inflated) with mean ℓ<sub>*n*</sub>·ρ<sub>*ng*</sub>, where ℓ<sub>*n*</sub> is library size. Training maximises the evidence lower bound (ELBO). After training, *z* is used for integration, clustering and UMAP, and ρ for batch-corrected expression and differential expression. Schematic." >}}
+{{< figure src="images/sc-spatial/scvi.png" caption="**Fig. 22 | The scVI model.** The encoder maps the count vector *x*<sub>*n*</sub> of cell *n* and its batch *s*<sub>*n*</sub> to a distribution over a low-dimensional latent vector *z* (10–30 dimensions). The decoder maps *z* and the batch to expression fractions ρ<sub>*n*</sub>, so *z* need not encode batch; counts are modelled as negative binomial (optionally zero-inflated) with mean ℓ<sub>*n*</sub>·ρ<sub>*ng*</sub>, where ℓ<sub>*n*</sub> is library size. Training maximises the evidence lower bound (ELBO). After training, *z* is used for integration, clustering and UMAP, and ρ for batch-corrected expression and differential expression. Schematic." >}}
 
 The generative model for cell $n$ and gene $g$ is
 
@@ -132,14 +174,100 @@ where $\alpha$ is the transcription rate, $\beta$ the splicing rate and $\gamma$
 
 Velocity is one of the most over-interpreted analyses. Its assumptions (constant rates across cells, both induction and repression phases observed, correct counting of intronic reads) are often violated, and arrows projected on a UMAP inherit all of the UMAP's distortions. Treat velocity as a hypothesis to be checked against known biology, time-course data or lineage tracing.
 
+**Assumptions of each model, and when velocity fails.**
+
+- *Steady-state model* (La Manno): needs a set of cells at steady state at both extremes of the process (so the $u = (\gamma/\beta)s$ line can be fitted from the extreme quantiles), one set of rates per gene shared by all cells, and no change in transcription during the observed window beyond the induction and repression phases being represented.
+- *Dynamical model* (scVelo): fits the full induction, plateau, repression and steady-state cycle per gene, with latent time per cell, but still assumes constant $\beta$ and $\gamma$ within a gene across cells and that the gene's kinetics are the same in all lineages. It needs genes with enough unspliced counts and a visible phase curve; fits for genes without one are noise, so the usual practice is to restrict to genes with good fit scores.
+- *Failure modes*: multiple lineages in which the same gene has different kinetics (the shared-rate assumption breaks); a process in which transcription rate is not piecewise constant (for example oscillating cell cycle genes are an exception where velocity works, but pulsatile signalling is not); quiescent or terminal cells with no induction phase; low unspliced fraction (typical of 3' droplet data with short intronic capture, and very low in many nuclei-versus-cells comparisons); and technical batch differences in the unspliced fraction that look like biology.
+
+Two critiques are worth reading. [Bergen et al. 2021](https://doi.org/10.15252/msb.202110282) review the sources of error (counting of reads, rate heterogeneity, interpretation of arrows) and propose directions; [Gorin et al. 2022](https://doi.org/10.1371/journal.pcbi.1010492) show that the original formulation rests on mechanistic modelling choices that are not always justified and re-derive it as a stochastic model of transcription, splicing and degradation. A practical test is to ask whether velocity directions agree with known markers of early and late states and, where available, with metabolic labelling or sampling time.
+
+**Trajectory-inference benchmark.** [Saelens et al. 2019](https://doi.org/10.1038/s41587-019-0071-9) compared 45 trajectory-inference methods on real and synthetic data. The findings that matter for practice: method performance depends strongly on the topology of the true trajectory (linear, bifurcating, tree, cycle, graph), no method is best in every setting, and methods that assume a simple topology fail on complex ones while general methods lose accuracy on simple ones. Choose a method by the topology you expect (and verify it by PAGA or the cluster graph first), check robustness by sub-sampling cells, and compare two methods before trusting a branch point. Fig. 23 turns these points into a decision path.
+
+{{< figure src="images/sc-spatial/trajectory-choice.png" caption="**Fig. 23 | Choosing a trajectory analysis.** A decision path built from the assumptions discussed in this section: check that cells form a continuous path, use real time points when they exist, choose a method by the topology seen in the PAGA or cluster graph (performance depends on topology; Saelens et al. 2019), and use RNA velocity to orient the path only when its assumptions plausibly hold. Schematic." >}}
+
 ## 9.7 Regulatory networks, cell–cell communication and copy number
 
-**Gene regulatory networks.** **SCENIC** ([Aibar et al. 2017](https://doi.org/10.1038/nmeth.4463)) works in three steps: find genes co-expressed with each transcription factor; keep those with the factor's binding motif in their regulatory region (a **regulon**); and score each regulon's activity in each cell. The motif filter is what distinguishes it from a plain correlation analysis.
+**Gene regulatory networks.** **SCENIC** ([Aibar et al. 2017](https://doi.org/10.1038/nmeth.4463)) works in three steps: find genes co-expressed with each transcription factor; keep those with the factor's binding motif in their regulatory region (a **regulon**); and score each regulon's activity in each cell. The motif filter is what distinguishes it from a plain correlation analysis. Its successor **SCENIC+** ([González-Blas et al. 2023](https://doi.org/10.1038/s41592-023-01938-4)) requires paired or integrated scRNA-seq and scATAC-seq: it identifies enhancers from accessibility, links them to target genes, and builds enhancer-driven regulons, so the regulon is supported by chromatin evidence in addition to a motif. Pitfalls: motif databases cover only part of the transcription factors and give the same motif to many family members, so a regulon named for one factor may be driven by a paralogue; regulons are inferred by co-expression, so they can reflect cell-type identity rather than regulation; results vary between runs of the stochastic co-expression step, so check stability across seeds.
 
-**Cell–cell communication.** Given a database of ligand–receptor pairs, these tools ask whether cluster A expresses a ligand and cluster B its receptor more than expected by chance. **CellPhoneDB** ([Efremova et al. 2020](https://doi.org/10.1038/s41596-020-0292-x)) uses a permutation test on cluster labels; **CellChat** ([Jin et al. 2021](https://doi.org/10.1038/s41467-021-21246-9)) models the interaction by mass action and aggregates by pathway; **NicheNet** ([Browaeys et al. 2020](https://doi.org/10.1038/s41592-019-0667-5)) goes a step further and asks which ligands best explain the target genes changing in the receiving cells; **LIANA** ([Dimitrov et al. 2022](https://doi.org/10.1038/s41467-022-30755-0)) runs several methods and takes a consensus. Three shared limitations: mRNA is not protein; expression of a ligand and its receptor does not prove signalling; and scRNA-seq does not know whether the two cells are near each other. The last limitation is why spatially constrained methods exist (Section [10.8]({{< relref "/sc-spatial/10-spatial-analysis.md#108-spatially-constrained-communication-and-comparisons-between-conditions" >}})).
+**Cell–cell communication.** Given a database of ligand–receptor pairs, these tools ask whether cluster A expresses a ligand and cluster B its receptor more than expected by chance. **CellPhoneDB** ([Efremova et al. 2020](https://doi.org/10.1038/s41596-020-0292-x)) uses a permutation test on cluster labels; **CellChat** ([Jin et al. 2021](https://doi.org/10.1038/s41467-021-21246-9)) models the interaction by mass action and aggregates by pathway; **NicheNet** ([Browaeys et al. 2020](https://doi.org/10.1038/s41592-019-0667-5)) goes a step further and asks which ligands best explain the target genes changing in the receiving cells; **LIANA** ([Dimitrov et al. 2022](https://doi.org/10.1038/s41467-022-30755-0)) runs several methods and takes a consensus. **LIANA** wraps CellPhoneDB, CellChat, NATMI, Connectome and others in one interface and combines their rankings into a consensus; use it because different methods give different top interactions on the same data, and an interaction ranked highly by several is more trustworthy. Check (1) that the ligand–receptor resource includes multimeric complexes, (2) the minimum fraction of cells expressing each gene (typically 10%), and (3) that rare cell types are not dropped by a cell-count filter. With multi-sample data, compare conditions on pseudobulk expression per donor rather than treating cells as replicates. Three shared limitations: mRNA is not protein; expression of a ligand and its receptor does not prove signalling; and scRNA-seq does not know whether the two cells are near each other. The last limitation is why spatially constrained methods exist (Section [10.8]({{< relref "/sc-spatial/10-spatial-analysis.md#108-spatially-constrained-communication-and-comparisons-between-conditions" >}})).
 
-**Copy number from expression.** In tumours, malignant cells often carry large chromosomal gains or losses. **inferCNV** and **CopyKAT** compute moving averages of expression along chromosomes relative to normal reference cells: a long stretch of uniformly lower expression suggests a deletion. This is the usual way to separate malignant cells from normal epithelium.
+**Copy number from expression.** In tumours, malignant cells often carry large chromosomal gains or losses. **inferCNV** and **CopyKAT** compute moving averages of expression along chromosomes relative to normal reference cells: a long stretch of uniformly lower expression suggests a deletion. This is the usual way to separate malignant cells from normal epithelium. Assumptions and pitfalls: a set of cells that are truly diploid must be supplied as reference (immune and stromal cells of the same sample are the usual choice; without them the baseline is guessed); expression only reflects dosage for genes that are expressed, so gene-poor regions are blind; segments shorter than a few megabases are not resolved; whole-genome-doubling and balanced copy-neutral changes are invisible to an expression average; and cell-type expression programmes can mimic gains, for example a lineage-specific gene cluster on a chromosome arm. **CopyKAT** ([Gao et al. 2021](https://doi.org/10.1038/s41587-020-00795-2)) selects confident diploid cells automatically and clusters cells into aneuploid and diploid; **inferCNV** needs the user to give the reference group explicitly. Validate with an orthogonal measure, such as allelic imbalance (Numbat below) or bulk or DNA copy number from the same tumour.
 
 > [!TIP] Bridge from statistical genetics: Numbat calls copy number with haplotypes
 >
 > **Numbat** ([Gao et al. 2023](https://doi.org/10.1038/s41587-022-01468-y)) adds allelic signal to copy-number calling: if a chromosome segment loses one copy, the heterozygous SNPs in that segment become strongly imbalanced towards one haplotype. Because each cell has only a few reads per SNP, Numbat phases SNPs with a population reference panel and sums the signal along haplotypes. Phasing and imputation skills apply directly here.
+
+## 9.8 Perturbation analysis (Perturb-seq downstream)
+
+In Perturb-seq ([Dixit et al. 2016](https://doi.org/10.1016/j.cell.2016.11.038)) cells carry a CRISPR guide, and the guide identity is read out together with the transcriptome. The downstream questions are: which genes change when a target is knocked down, which perturbations have similar effects, and what happens when two are combined.
+
+**Basic workflow.**
+
+1. Assign guides to cells and discard cells with no guide or multiple guides (or model them explicitly). Check that the target gene is actually reduced in cells with its guide (knockdown efficiency per target); a perturbation without knockdown cannot be interpreted.
+2. For each perturbation, test differential expression against non-targeting-guide cells. Cells from one pooled experiment share a batch, but use the guide or the lane as a covariate and, where several guides target one gene, treat guides as replicates.
+3. Summarise each perturbation as a vector of effects over genes (a perturbation signature) and cluster perturbations; target genes with similar signatures usually share a complex or pathway.
+4. For combinations, ask whether the double effect is additive or shows genetic interaction.
+
+> [!NOTE] Worked example: an additive baseline for a double perturbation
+>
+> Single knockdown of gene X changes four readout genes by log fold changes $(1.2, -0.5, 0.5, 0.0)$ and knockdown of gene Y by $(0.3, 0.0, 0.0, 0.5)$. The additive prediction for the double X+Y is the sum: $(1.5, -0.5, 0.5, 0.5)$. Suppose the observed double effect is $(2.0, -1.0, 0.5, 0.0)$. The root-mean-square error of the additive prediction is $\sqrt{(0.5^2+0.5^2+0^2+0.5^2)/4} = 0.433$. Predicting *no change at all* gives $\sqrt{(2.0^2+1.0^2+0.5^2+0^2)/4} = 1.146$. Genes where the observed value departs from the sum (the first, second and fourth here) are candidate genetic interactions; a model that claims to learn interactions must beat the additive 0.433 to show it has learned anything beyond the singles. (The numbers are illustrative.)
+
+**The benchmark lesson.** Several deep-learning and foundation-model methods (scGen, GEARS and foundation models such as scGPT among them; see [Roohani et al. 2023](https://doi.org/10.1038/s41587-023-01905-6) and [Cui et al. 2024](https://doi.org/10.1038/s41592-024-02201-0)) were proposed to predict the effect of unseen perturbations. [Ahlmann-Eltze, Huber & Anders 2025](https://doi.org/10.1038/s41592-025-02772-6) compared such models with deliberately simple baselines (an additive model for double perturbations and a mean-effect or linear model for unseen single perturbations) and reported that the deep-learning models did not outperform these baselines, as the title of the paper states. Likewise, [Kedzierska et al. 2025](https://doi.org/10.1186/s13059-025-03574-x) evaluated pretrained single-cell foundation models in zero-shot mode and found that their embeddings did not consistently beat simpler approaches (highly variable genes, scVI, Harmony) for clustering and batch integration. Practical rules: always include the additive or mean baseline in any perturbation-prediction evaluation; hold out entire perturbations (not random cells) when testing; and prefer a fine-tuned or simple model over a zero-shot foundation-model embedding unless you have tested it against HVG + PCA on your own data.
+
+## 9.9 Analysis models
+
+| Model | Key assumption | Used for | Tools | Limits |
+|---|---|---|---|---|
+| Negative binomial GLM on pseudobulk | Counts per donor are NB with a mean-variance trend; donors independent | Case-control DE per cell type | edgeR, DESeq2, limma-voom | Needs several donors per group; loses cell-level heterogeneity |
+| Mixed model with donor random effect | Cell-level counts conditional on donor are independent | DE with donor structure on cell-level data | MAST (random effects), glmmTMB, NEBULA | Slow; convergence problems with rare cell types |
+| Dirichlet-multinomial | Cell-type counts per sample are multinomial with Dirichlet-distributed proportions; one reference type stable | Differential abundance | scCODA | Reference choice drives the result |
+| Logit or arcsine transform plus linear model | Transformed proportions are roughly Gaussian with moderated variance | Differential abundance with covariates | propeller | Poor when counts per donor are very small |
+| NB GLM on kNN neighbourhood counts | Neighbourhood counts per donor are NB; the graph reflects state | Differential abundance without clusters | Milo | Depends on the kNN graph and on batch correction |
+| Logistic regression, SVM, kNN classifiers | Query cells resemble reference cells in a shared feature space | Reference-based annotation | CellTypist, SingleR, Azimuth | Closed label set; batch shift |
+| Variational autoencoder with NB likelihood | Latent-variable model captures batch-free state | Integration, semi-supervised annotation, imputation | scVI, scANVI, totalVI | Needs tuning; latent space hard to interpret |
+| Kinetic ODE for splicing | Piecewise-constant rates shared across cells | RNA velocity | velocyto, scVelo | Fails with lineage-specific kinetics or no unspliced signal |
+| Principal graph or diffusion map | Similarity in expression reflects developmental distance | Pseudotime and lineage topology | Slingshot, Monocle, PAGA, Palantir | Needs a root; topology assumed |
+| Markov chain on kNN graph | Fate is a random walk over similarity plus velocity | Fate probabilities | CellRank | Sensitive to graph and velocity quality |
+| Co-expression plus motif or chromatin filter | A factor's targets are co-expressed and carry its motif or open enhancer | Regulons, gene regulatory networks | SCENIC, SCENIC+ | Motif ambiguity; correlation is not causation |
+| Permutation or mass-action ligand–receptor scoring | Expression of ligand and receptor implies potential signalling | Cell–cell communication | CellPhoneDB, CellChat, LIANA | No spatial or protein information |
+| Hidden Markov or segmentation of expression | Expression along a chromosome reflects copy number | Tumour copy number | inferCNV, CopyKAT, Numbat | Diploid reference needed; low resolution |
+
+**Choosing among them.** For group comparisons across donors, start from pseudobulk NB models (replicates are donors) and move to mixed models only when you need within-donor cell-level information. For composition, use propeller for designs with covariates and many donors, scCODA when you want an explicit compositional model with a reference type, and Milo when the change is inside a cluster. For annotation, a reference classifier plus marker check is faster than training a deep model; use scANVI when you must also integrate batches. For dynamics, treat pseudotime as the first-line tool and velocity as supporting evidence, never the only one. For regulation and communication, use consensus approaches and validate in perturbation or spatial data.
+
+## 9.10 Research directions and applications
+
+**Research directions.**
+
+- *Benchmarks before models.* The perturbation and zero-shot results in Section 9.8 shifted the field from proposing larger models to testing them against simple baselines; expect future work to centre on held-out-perturbation benchmarks and calibrated uncertainty.
+- *Donor-level inference at scale.* Atlases of thousands of donors make donor, not cell, the unit of analysis; mixed and compositional models that scale to this size are an active area.
+- *Velocity beyond splicing.* Metabolic labelling, multi-omic velocity and mechanistic stochastic models respond to the critiques in Section 9.6.
+- *Regulation from multiomics.* SCENIC+ and related tools combine chromatin and expression; the next step is validating regulons by perturbation.
+- *Communication with spatial context.* LIANA+ ([Dimitrov et al. 2024](https://doi.org/10.1038/s41556-024-01469-w)) extends consensus communication analysis to spatial and multicellular settings.
+
+**Applications.**
+
+- *Disease mechanism.* Donor-aware DE and abundance tests identify cell types whose proportion or programme shifts in disease, giving targets for follow-up in tissues of interest.
+- *Tumour biology.* Copy-number inference separates malignant from normal cells, and communication analysis suggests tumour–immune signalling, to be tested in spatial or functional data.
+- *Reference-based diagnosis support.* Projection of patient samples onto an atlas, with unassigned-cell reporting, flags unexpected cell states.
+- *Target discovery.* Perturb-seq screens link genes to cell-state programmes, which is relevant to variant-to-function work after GWAS (connecting to the statistical-genetics chapters of this site).
+
+## 9.11 Exercises
+
+<details>
+<summary>Exercise 1. In the three-type example of Section 9.2, disease has A = 1,500, B = 300, C = 200 cells and control has A = 500, B = 300, C = 200. Compute the proportion of C in each group and the ratio B/C in each group. What can and cannot be concluded?</summary>
+
+Control total 1,000, so C = 200/1,000 = 0.20; disease total 2,000, so C = 200/2,000 = 0.10. The proportion of C halves although its count is unchanged. B/C is 300/200 = 1.5 in both groups, so B and C do not change relative to each other. The data support "A expanded relative to B and C" only; saying B and C decreased in number is not supported without an absolute anchor.
+</details>
+
+<details>
+<summary>Exercise 2. A cell is classified with probabilities 0.46, 0.41 and 0.13 for three labels. Compute the margin and say whether to call a label under a threshold of top probability at least 0.5. What would you do with a cluster where 15% of cells are Unassigned?</summary>
+
+The margin is $0.46 - 0.41 = 0.05$. The top probability 0.46 is below 0.5, so the cell stays Unassigned. For a cluster with many Unassigned cells, subset them, re-cluster and annotate by markers: they may be a state absent from the reference.
+</details>
+
+<details>
+<summary>Exercise 3. Single knockdowns of X and Y give effects (1.2, -0.5, 0.5, 0.0) and (0.3, 0.0, 0.0, 0.5) on four genes. The observed double knockdown is (2.0, -1.0, 0.5, 0.0). Compute the additive prediction, its RMSE, and the RMSE of a no-change prediction. Which genes suggest interaction?</summary>
+
+Additive prediction: (1.5, -0.5, 0.5, 0.5). Squared errors: 0.25, 0.25, 0, 0.25, mean 0.1875, RMSE $\sqrt{0.1875} = 0.433$. No-change prediction: squared errors 4, 1, 0.25, 0, mean 1.3125, RMSE 1.146. The first, second and fourth genes differ from the additive value and are candidate interactions; gene three agrees with it.
+</details>

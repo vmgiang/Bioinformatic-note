@@ -69,6 +69,21 @@ Which is better? A broad benchmark by Ahlmann-Eltze and Huber concluded that the
 
 Most of the 20,000 genes do not distinguish cell types; keeping them only adds noise to distances. The **highly variable gene** (HVG) step keeps about 2,000–3,000 genes whose variance across cells exceeds what is expected for a gene with the same mean. The comparison must be against the mean-dependent expectation, because, as equation (3) shows, variance grows with the mean even with no biology at all. The `vst` method of Seurat v3 ([Stuart et al. 2019](https://doi.org/10.1016/j.cell.2019.05.031)) fits a smooth curve of log(variance) against log(mean) on raw counts, standardises each gene by the expected variance at its mean, and ranks genes by the standardised variance. With several batches, select HVGs within each batch and keep genes selected in many batches, to avoid choosing genes that only reflect batch.
 
+**Methods compared.** All HVG methods ask the same question (is this gene more variable than a gene of the same mean?) and differ in the scale on which they ask it:
+
+| Method | Input | Idea | Where |
+|---|---|---|---|
+| Binned dispersion (`seurat`, `cell_ranger` flavours) | log-normalised values | Group genes into bins of mean expression and z-score the dispersion (variance/mean) within each bin; the `cell_ranger` flavour uses medians and MADs in the bins | Scanpy defaults; classic Seurat |
+| Variance-stabilising (`seurat_v3`, `vst`) | raw counts | Fit variance against mean on the log scale, standardise counts by the fitted variance, rank by the standardised variance | Seurat v3 and later; Scanpy |
+| Trend-based variance of log values (`modelGeneVar`) | log-normalised values | Fit a trend of variance against mean, optionally to Poisson-simulated spike-in-like data (`modelGeneVarByPoisson`), and take the residual biological component | scran |
+| Pearson-residual variance | raw counts | Variance of the residuals of equation (4); genes with large residual variance are variable | Scanpy (`flavor="pearson_residuals"`) |
+| Deviance | raw counts | Deviance of each gene from a null multinomial model with no cell structure; no clustering needed ([Townes et al. 2019](https://doi.org/10.1186/s13059-019-1861-6)) | scry |
+| Dropout-based (M3Drop and relatives) | raw counts | Genes whose zero fraction is higher than expected for their mean | M3Drop |
+
+A comparison of seven HVG methods from six packages (on homogeneous populations of cells) found discrepancies between the methods and that reproducible HVG calls need larger sample sizes than differential-expression analysis ([Yip et al. 2018](https://doi.org/10.1093/bib/bby011)), so treat the HVG list as an approximate feature set, not as a discovery. The choice of features also matters downstream: a benchmark of 68 integration method and preprocessing combinations showed that HVG selection improves the performance of integration methods, whereas scaling pushes methods to prioritise batch removal over the conservation of biological variation ([Luecken et al. 2021](https://doi.org/10.1038/s41592-021-01336-8)). Decision rule: use `seurat_v3`/`vst` or Pearson-residual selection on raw counts when depth varies strongly between cells, binned dispersion on log values for quick looks, and deviance when clustering has not yet been done and you want selection free of any clustering.
+
+Practical points. (i) Use 2,000–3,000 genes as a starting value and check that known markers of the expected cell types are included; if rare-type markers are missing, add them to the list or raise the number, because a rare type contributes little variance. (ii) Remove from the HVG list genes that are technical or unwanted (mitochondrial, ribosomal, sex-chromosome genes, and in some designs cell-cycle genes) before PCA, not after. (iii) With batches, rank the genes by the number of batches in which they are selected, and use the genes selected in most batches.
+
 ## 8.4 PCA
 
 After HVG selection and centring each gene to mean 0 (and usually scaling to variance 1), we have a matrix $Z$ of size $n \times p$. PCA finds the orthogonal directions in gene space along which the data vary most, through the decomposition
@@ -89,9 +104,34 @@ Keeping the first 30–50 PCs is a common choice; the elbow of the explained-var
 >
 > In GWAS, PCA on the genotype matrix gives ancestry axes that are used as covariates against stratification. Here PCA on the expression matrix gives axes of cell type and cell state and serves as the space in which distances between cells are measured. Two shared lessons: the first PC captures the largest variation, not necessarily the most interesting one (here PC1 often correlates with total UMIs or the cell cycle), and a batch can occupy a whole PC if left untreated.
 
+#### How many PCs?
+
+Three ways to choose the number of PCs, from the cheapest to the most principled:
+
+1. **Elbow.** Plot the variance of PC $k$ against $k$ and keep the PCs before the curve flattens. It is subjective, but robust to a few PCs too many.
+2. **Random-matrix bound (Marchenko–Pastur).** If the $p$ genes were pure noise with unit variance across $n$ cells, the eigenvalues of the covariance matrix would lie below the upper edge $\lambda_+ = (1 + \sqrt{p/n})^2$ (and above $\lambda_- = (1 - \sqrt{p/n})^2$). Eigenvalues above $\lambda_+$ cannot be explained by noise and are kept; this is the basis of random-matrix denoising for single-cell data ([Aparicio et al. 2020](https://doi.org/10.1016/j.patter.2020.100035)). It assumes that the noise is independent across genes with equal variance, which holds only approximately after scaling.
+3. **Permutation.** Shuffle each gene independently across cells (this keeps each gene's distribution and destroys the correlation between genes), recompute the eigenvalues, repeat, and keep the PCs of the real data whose eigenvalue exceeds a high quantile (for example 95%) of the shuffled top eigenvalue. Seurat's JackStraw procedure ([Macosko et al. 2015](https://doi.org/10.1016/j.cell.2015.05.002)) is a variant of this idea.
+
+> [!NOTE] Worked example: choosing the number of PCs on simulated data
+>
+> A simulated matrix has $n = 5{,}000$ cells and $p = 2{,}000$ genes, standardised to variance 1. Four co-expression programmes (150 genes each, of decreasing strength) were added to Gaussian noise. The covariance eigenvalues of the first ten PCs are 58.06, 40.08, 26.18, 14.06, 2.53, 2.50, 2.48, 2.48, 2.47 and 2.46, which explain 2.90%, 2.00%, 1.31%, 0.70%, 0.13%, 0.12%, 0.12%, 0.12%, 0.12% and 0.12% of the total variance.
+>
+> The elbow is after PC 4. The Marchenko–Pastur edge is $\lambda_+ = (1 + \sqrt{2000/5000})^2 = (1.632)^2 = 2.66$. Four eigenvalues exceed it (58.06, 40.08, 26.18, 14.06) and PC 5 (2.53) does not. Twenty column-wise permutations give a 95th percentile of the top shuffled eigenvalue of 2.68, again 4 PCs. All three methods agree because the programmes are strong. In real data they usually do not agree, because programmes of weak signal (a rare cell type, a subtle state) lie close to the noise edge. Rule: use the statistical bound as a lower limit and keep more PCs (30–50), because an extra PC adds a little noise while a missing PC removes a population.
+
 ## 8.5 The nearest-neighbour graph
 
 Modern clustering and 2D maps do not work on coordinates directly but on a graph: each cell is a node connected to its $k$ nearest cells in PCA space (the **kNN graph**, $k$ usually 15–30). The graph is often made more robust by weighting edges by shared neighbours (**shared nearest neighbour**, SNN): two cells whose neighbour sets overlap strongly (high Jaccard index) are strongly connected. Why a graph? In many dimensions absolute distances are unreliable, but the ranking of nearest neighbours is more stable; and a sparse graph allows computation on millions of cells.
+
+**Choices that change the graph.**
+
+- **$k$.** Small $k$ (5–10) gives a fragmented graph that follows noise; large $k$ (50 or more) joins neighbouring populations and can swallow small clusters, because a cluster of fewer than $k$ cells cannot have all of its neighbours inside it. Scanpy's default is `n_neighbors=15`, Seurat's `FindNeighbors` default is `k.param=20`. A useful rule: $k$ should be smaller than the size of the smallest population that you want to see. Changing $k$ from 15 to 30 and checking whether the clusters persist is the cheapest stability test.
+- **Which space.** The graph is built on PCs, so every decision of Sections 8.2–8.4 (normalisation, HVGs, number of PCs, batch correction) is inherited; the graph is rebuilt on the corrected embedding after integration (Section 9.4), not on the uncorrected one.
+- **Edge weights.** Scanpy turns distances into fuzzy-set memberships as in UMAP (`connectivities`), and the same weights feed Leiden and UMAP. Seurat computes the **SNN** Jaccard weight $w_{ij} = |N_i \cap N_j| / |N_i \cup N_j|$ and removes edges with $w_{ij}$ below `prune.SNN` (default $1/15 \approx 0.067$).
+- **Distance metric.** Euclidean on PCs is the default; cosine distance is sometimes preferred when depth still drives the PCs.
+
+> [!NOTE] Worked example: an SNN weight
+>
+> Cells $i$ and $j$ each have a neighbour set of $k = 15$ cells. They share 4 neighbours: $w_{ij} = 4 / (15 + 15 - 4) = 4/26 = 0.154$. That is above the pruning level of 0.067, so the edge is kept. Two cells that share 9 neighbours have $w = 9 / (30 - 9) = 0.429$, nearly three times as strong. Two cells that share one neighbour have $w = 1/29 = 0.034$, and their edge is removed. Because the weight depends on the overlap of neighbourhoods and not on the distance itself, cells in a dense region and cells in a sparse region are treated alike, which is what makes the same resolution work across types of different density.
 
 ## 8.6 Graph clustering
 
@@ -117,6 +157,19 @@ Increasing $\gamma$ penalises large communities more and gives more, smaller clu
 >
 > Resolution is a dial, not a parameter estimated from the data. The same dataset can be valid at 8 clusters (major lineages) or 40 (subtypes and states). Three checks are worth doing: are clusters stable when the seed, $k$ and the number of PCs change; does each cluster have clear marker genes; and is any cluster just one donor or one batch? A cluster without markers that appears at only one resolution is a sign of over-splitting.
 
+**Choosing the resolution and checking stability.**
+
+- **Sweep and look at the tree.** Run Leiden at several resolutions (for example 0.2, 0.4, 0.8, 1.2, 2.0) and draw a **clustering tree** that links each cluster to its parents and children at the next resolution ([Zappia & Oshlack 2018](https://doi.org/10.1093/gigascience/giy083), `clustree`). A stable population keeps its identity as the resolution grows; a population that keeps swapping cells between branches reflects noise.
+- **Bootstrap.** Resample the cells with replacement, recluster, and measure for each original cluster how well it is recovered (for example the maximum Jaccard index with a bootstrap cluster, or the co-assignment frequency of its pairs of cells; `scran::bootstrapCluster`). Clusters with a recovery below about 0.6–0.75 are fragile. Rerunning with several random seeds of Leiden does the same for the algorithm's own randomness.
+- **Silhouette.** For a cell, let $a$ be the mean distance to the other cells of its cluster and $b$ the mean distance to the cells of the nearest other cluster: $s = (b - a)/\max(a, b)$, between $-1$ and 1. A cluster with a mean silhouette near 0 is not separated from its neighbour. Silhouette computed on PCs is only a hint, because it favours compact, round clusters and takes no account of biology.
+- **Marker support.** For each pair of adjacent clusters, test for differential expression and merge the pair if no gene reaches a meaningful effect size (for example an AUC above 0.6 or a log fold-change above a stated value) with a good expression fraction. The p-values from this test are over-optimistic because the clusters were chosen by the same data; a test that accounts for the clustering ([Zhang et al. 2019](https://doi.org/10.1016/j.cels.2019.07.012)) or a procedure that tests whether a split is more than noise from the start ([Grabski et al. 2023](https://doi.org/10.1038/s41592-023-01933-9)) is the statistically sound alternative.
+
+> [!NOTE] Worked example: a silhouette value and the effect of $\gamma$
+>
+> A cell has a mean distance of $a = 1.0$ to its own cluster and $b = 3.0$ to the nearest other cluster: $s = (3.0 - 1.0)/3.0 = 0.667$, a well-assigned cell. A cell with $a = 2.5$ and $b = 2.0$ has $s = (2.0 - 2.5)/2.5 = -0.2$ and is closer to the other cluster than to its own.
+>
+> For the two-triangle graph of the previous example, compare the split into two triangles and a single community at resolution $\gamma$. The split has $Q = 2\,[3/7 - \gamma/4]$ and the single community has $Q = 1 - \gamma$. The split wins when $6/7 - \gamma/2 > 1 - \gamma$, i.e. when $\gamma > 2/7 \approx 0.29$. At $\gamma = 0.2$ the triangles are merged ($Q = 0.80$ against 0.76); at $\gamma = 1$ they are separate ($0.357$ against 0). The threshold at which two groups of cells split is a property of the graph, which is why a clustering tree shows each split at its own resolution.
+
 ## 8.7 2D maps: t-SNE and UMAP
 
 To look at the data, cells must be placed in the plane so that neighbours in PCA space remain neighbours in the picture.
@@ -128,6 +181,16 @@ To look at the data, cells must be placed in the plane so that neighbours in PCA
 > [!WARNING] Caution: UMAP is an illustration, not data
 >
 > Chari and Pachter measured the distortion of 2D maps and showed that distances between points and the sizes and densities of clusters on UMAP and t-SNE are heavily distorted relative to the original space ([Chari & Pachter 2023](https://doi.org/10.1371/journal.pcbi.1011288)). Safe rules: do not read the distance between two clusters on a UMAP as biological similarity; do not cluster on UMAP coordinates; do not infer a "trajectory" because two clusters are joined by a band of points in the picture; and check every conclusion with a quantity computed in PCA space or on the expression matrix.
+
+**What exactly is distorted.**
+
+- *Distances between clusters*: t-SNE and UMAP preserve the neighbours of each point, not the distances between neighbourhoods; two clusters that are far apart in the picture may be close in PCA space and the reverse.
+- *Cluster size and density*: both methods rescale local density (the per-point kernel width of t-SNE; the local connectivity of UMAP), so a tight, rare population can occupy as much area as a large, diffuse one. Apparent size says nothing about the number of cells or about transcriptional variability.
+- *Shapes and bridges*: a continuous band between clusters can be real transitional states, but also a few doublets, ambient RNA or an artefact of `n_neighbors`; test it on the expression matrix. Conversely, a gap in the picture can be artificial where the data are continuous.
+- *Parameters and initialisation*: perplexity, `n_neighbors`, `min_dist`, the random seed and the initialisation all change the picture; with a random initialisation t-SNE places clusters arbitrarily relative to each other, whereas PCA-based initialisation preserves more global structure ([Kobak & Berens 2019](https://doi.org/10.1038/s41467-019-13056-x)).
+- *Overplotting*: with a million points the last cell type plotted hides the others; plot in random order or by density.
+
+**Quantifying a map.** Measure how many of a cell's $k$ nearest neighbours in PCA space remain among its $k$ nearest neighbours in the 2D map. If a cell has 15 neighbours in each space and 9 are shared, the overlap is $9/15 = 0.60$ (Jaccard index $9/21 = 0.43$). The mean overlap over all cells describes how faithful the local structure of the picture is; values far below 1 mean that the map should be regarded as a decoration. Report $k$, the PCs, the seed and the parameters of the map next to any figure, and use the UMAP only to show results obtained elsewhere.
 
 ```python
 import scanpy as sc
@@ -145,3 +208,57 @@ sc.pl.umap(adata, color=["leiden", "sample", "total_counts", "pct_counts_mt"])
 ```
 
 For millions of cells, the options are on-disk computation (BPCells in Seurat v5), representative subsampling ("sketching") or GPU computation (rapids-singlecell).
+
+## 8.8 Analysis models
+
+| Model | Key assumption | Used for | Tools | Limits |
+|---|---|---|---|---|
+| Poisson | Counts are pure sampling of a fixed rate, variance equals mean | Baseline noise; ambient and background estimates | Many | Too narrow for real genes, which are over-dispersed |
+| Negative binomial (Gamma–Poisson) | Rate varies across cells according to a Gamma distribution; one dispersion $\theta$ per gene | Counts of UMI data; differential expression; normalisation by Pearson residuals | sctransform, DESeq2/edgeR (pseudobulk), glmGamPoi | Dispersion is hard to estimate for lowly expressed genes; a single mean per gene ignores cell states |
+| Zero-inflated NB | An extra process produces excess zeros | Read-count (non-UMI) data and some full-length protocols | scVI (ZINB option), ZINB-WaVE | For UMI data the extra zero component is generally not needed ([Svensson 2020](https://doi.org/10.1038/s41587-019-0379-5)) |
+| Log-normalisation plus Gaussian methods | After $\log(x/s + 1)$ the data are approximately homoscedastic | PCA, kNN graphs, clustering | scanpy, Seurat | Variance still depends on the mean for lowly expressed genes; the pseudocount is arbitrary |
+| Pearson residuals | NB null with $\mu_{ig} = n_i p_g$ and a shared $\theta$ | Normalisation, HVG selection, PCA | sctransform, scanpy (`experimental`) | Genes with real depth-dependent expression lose information |
+| PCA and GLM-PCA | Low-rank structure plus Gaussian (PCA) or multinomial/NB (GLM-PCA) noise | Dimensionality reduction | scanpy, scry | PCA assumes linear structure; GLM-PCA is slower ([Townes et al. 2019](https://doi.org/10.1186/s13059-019-1861-6)) |
+| VAE with NB likelihood | Counts come from a low-dimensional latent state through a neural decoder | Joint batch correction, imputation-free embedding, differential expression | scVI ([Lopez et al. 2018](https://doi.org/10.1038/s41592-018-0229-2)) | Needs training, tuning and care with batch labels; latent space is not directly interpretable |
+| kNN or SNN graph plus modularity | Cell types are communities of a neighbour graph | Clustering | Leiden/Louvain in scanpy, Seurat | Resolution is not estimated; community sizes depend on $\gamma$ and $k$ |
+| Neighbour-embedding (t-SNE, UMAP) | Local neighbourhoods can be preserved in 2D | Visualisation only | openTSNE, umap-learn | Global distances, sizes and densities are distorted ([Chari & Pachter 2023](https://doi.org/10.1371/journal.pcbi.1011288)) |
+
+Choice of model. For routine analysis of UMI data, use log-normalisation, 2,000–3,000 HVGs, 30–50 PCs, a kNN graph and Leiden; switch to Pearson residuals when depth drives PC1 or when rare populations matter, and to a count-based generative model (scVI) when batches must be integrated jointly with a count likelihood. Zero-inflation is not needed for droplet UMI data. Use the Gaussian methods for exploration and the NB-family models whenever a statistical test of counts is made (Section 9).
+
+## 8.9 Research directions and applications
+
+### 8.9.1 Research directions
+
+- **Valid inference after clustering.** Testing for marker genes between clusters defined by the same data is circular; methods that condition on the clustering ([Zhang et al. 2019](https://doi.org/10.1016/j.cels.2019.07.012)) or test whether a split is more than noise ([Grabski et al. 2023](https://doi.org/10.1038/s41592-023-01933-9)) are an active area and are not yet default in the common pipelines.
+- **Count-based dimension reduction.** GLM-PCA, deviance-based selection and Pearson-residual PCA treat counts with an appropriate noise model; whether they beat plain log-normalisation depends on the data and the task ([Ahlmann-Eltze & Huber 2023](https://doi.org/10.1038/s41592-023-01814-1)), so benchmarks on new platforms and on low-depth data are still needed.
+- **Honest visualisation.** Evaluation of embeddings with neighbour-preservation and distance-correlation measures, and tools that display the uncertainty of an embedding, respond to the distortions documented by [Chari & Pachter 2023](https://doi.org/10.1371/journal.pcbi.1011288).
+- **Scaling.** Atlas-scale analysis (millions of cells) depends on on-disk matrices, GPU PCA and kNN, and subsampling that preserves rare populations; the effect of subsampling on rare-cluster recovery and on resolution is rarely reported.
+
+### 8.9.2 Applications
+
+- **Reference atlases of immune cells.** The Asian Immune Diversity Atlas profiled circulating immune cells from 619 donors of 7 population groups in 5 Asian countries, and found that sub-continental diversity, age and sex affected cell populations and gene expression, with genetic variants affecting expression that were under-represented in non-Asian populations ([Kock et al. 2025](https://doi.org/10.1016/j.cell.2025.02.017)). Clustering, annotation and population-aware integration in such a resource follow the workflow of this chapter, and are a template for a Southeast Asian cohort.
+- **Clinical profiling.** Stable, marker-supported clusters define cell types whose proportions are compared across disease or treatment; a cluster without marker support or from a single donor should not be reported as a population.
+- **Cohort-scale biology.** Because the donor is the unit of replication, the donor-level composition of each cluster, rather than the number of cells, is what enters association tests with genotypes or clinical variables (Section 9).
+
+## 8.10 Exercises
+
+<details>
+<summary><strong>Exercise 8.1</strong> A matrix has <i>n</i> = 8,000 cells and <i>p</i> = 2,000 standardised HVGs. What is the Marchenko–Pastur upper edge? The first six covariance eigenvalues are 31.2, 12.5, 4.1, 2.4, 2.1 and 1.9. How many PCs would you keep, and which caveat applies?</summary>
+
+$\lambda_+ = (1 + \sqrt{2000/8000})^2 = (1 + 0.5)^2 = 2.25$. Eigenvalues above 2.25: 31.2, 12.5, 4.1 and 2.4, so four PCs. The fourth (2.4) is only slightly above the edge, so it is marginal; PCs 5 and 6 are inside the noise band. The caveat is that the bound assumes independent noise with equal variance across genes; with real data the noise edge is blurred, so keep a few more PCs than the bound gives (for example 30) because the cost of an extra PC is small.
+
+</details>
+
+<details>
+<summary><strong>Exercise 8.2</strong> Two cells have kNN sets of <i>k</i> = 20 cells each. They share 8 neighbours. Compute their SNN weight. If the pruning level is 1/15, is the edge kept? What is the weight if the sets share 2?</summary>
+
+$w = 8/(20 + 20 - 8) = 8/32 = 0.25$, above $1/15 = 0.067$, so the edge is kept. For 2 shared neighbours, $w = 2/(40 - 2) = 2/38 = 0.053$, below the pruning level, so the edge is removed.
+
+</details>
+
+<details>
+<summary><strong>Exercise 8.3</strong> A Leiden sweep gives 6 clusters at resolution 0.4, 11 at 0.8 and 19 at 1.5. Cluster 9 at resolution 0.8 splits into clusters 14 and 15 at 1.5, which have no marker gene with an AUC above 0.55, and 14 contains 95% cells from one donor. What do you conclude, and what two checks would you add before choosing a resolution?</summary>
+
+Resolution 1.5 over-splits cluster 9: the two daughters have no marker support, and one is dominated by a donor, which suggests a donor or batch effect rather than a cell type. Resolution 0.8 is a better working choice for this branch. Checks: (i) a bootstrap or seed-resampling recovery of clusters 14 and 15 and of their parent; (ii) a donor-composition table for every cluster at the chosen resolution, with differential expression between the two daughters tested by a method that accounts for the clustering. A silhouette near 0 for 14 and 15 would confirm that they are not separated.
+
+</details>

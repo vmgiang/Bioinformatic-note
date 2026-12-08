@@ -32,7 +32,7 @@ The same logic, in more general form, lies behind the codewords and Q-scores of 
 
 **CosMx SMI** (NanoString, now part of Bruker) hybridises ISH probes to RNA and reads them through rounds of fluorescent reporters attached by UV-cleavable linkers, without enzymatic amplification ([He et al. 2022b](https://doi.org/10.1038/s41587-022-01483-z)). Its panels have grown from about 1,000 genes to 6,000 and to the Whole Transcriptome version measuring 18,935 protein-coding genes, with optional protein measurement on the same section ([Bruker: CosMx WTx](https://www.nature.com/articles/d42473-026-00035-2)).
 
-**Atera** is the whole-transcriptome imaging platform introduced by 10x in 2026. According to the vendor, it measures more than 18,000 genes with probes, images 625 mm² per slide, runs 1 to 4 slides per run and takes about 7 days for a whole-transcriptome run ([10x Genomics: Atera](https://www.10xgenomics.com/platforms/atera)). The vendor claims higher sensitivity than Xenium; at the time of writing there was no independent benchmark, so these numbers should be read as vendor specifications.
+**Atera** is the whole-transcriptome imaging platform introduced by 10x in 2026. According to the vendor, it measures more than 18,000 genes with probes, images 625 mm² per slide and runs 1 to 4 slides per run; the vendor page did not state a run time when this was checked ([10x Genomics: Atera](https://www.10xgenomics.com/platforms/atera)). The vendor claims higher sensitivity than Xenium; at the time of writing there was no independent benchmark, so these numbers should be read as vendor specifications.
 
 **STARmap** and other in situ sequencing methods (HybISS) share the padlock-probe chemistry of Xenium and were developed in academic settings.
 
@@ -75,3 +75,85 @@ There is no best platform, only a platform suited to the question. Figure 16 sug
 In practice, strong studies do not choose one platform but combine three layers of data from the same tissue block (Fig. 17): scRNA-seq or Flex as the cell-type reference; a whole-transcriptome platform (Visium HD) for unbiased discovery; and an imaging platform (Xenium) on an adjacent section for cellular resolution and validation. The three-layer design of Janesick and colleagues ([Janesick et al. 2023](https://doi.org/10.1038/s41467-023-43458-x)) is the template for this approach.
 
 {{< figure src="images/sc-spatial/study-design.png" caption="**Fig. 17 | An integrated three-layer design on one FFPE block.** From one block (same patient, same region): curls dissociated for Chromium Flex give a whole-transcriptome single-cell reference; a 5-µm section on Visium HD gives whole-transcriptome data with coordinates (2-µm grid, 8-µm bins); an adjacent 5-µm section on Xenium 5K, with or without protein, gives every transcript in every cell for a targeted panel; and a third section stained with H&E or IHC gives pathology annotation. Integration combines label transfer, deconvolution, section registration (STalign, PASTE) and cross-platform validation, yielding a cell-type atlas, maps of niches and cell–cell communication, and spatial biomarkers confirmed by two technologies. Schematic." >}}
+
+## 6.7 Independent benchmarks of imaging and high-resolution platforms
+
+Vendor papers are useful for specifications but cannot rank platforms. Four independent studies from 2024–2026 are the main evidence, and each answers a different question.
+
+**FFPE imaging benchmark (Wang et al. 2025).** The paper is "Systematic benchmarking of imaging spatial transcriptomics platforms in FFPE tissues" by Huan Wang, Farhi and colleagues (Broad Institute), *Nature Communications* 2025 ([Wang et al. 2025](https://doi.org/10.1038/s41467-025-64990-y)). Design: serial sections of tissue microarrays containing 17 tumour and 16 normal tissue types, run on Xenium (breast, lung and multi-tissue panels, up to 377 genes), MERSCOPE (panels up to 255 genes, built to match the Xenium panels) and CosMx (1,000-gene panel), in 2023 and again in 2024; 394,635,679 transcripts and 5,017,397 cells in total. Samples were not pre-screened by RNA integrity, which mimics a pathology archive. Main findings, for the 2024 data unless noted:
+
+- **Sensitivity on matched genes.** Xenium gave about 2-fold more counts than CosMx (breast panel versus multi-tissue CosMx panel); CosMx gave a median 11-fold more than MERSCOPE; Xenium gave 20-fold more than MERSCOPE with breast panels. In 2023, MERSCOPE's breast panel exceeded CosMx, which was only 2.6-fold below Xenium. MERSCOPE counts were the most sensitive to sample quality and handling.
+- **Specificity.** Using the FDR of Section 5.8, Xenium had the lowest FDR; CosMx the highest in 15 of 22 TMA–cancer combinations, but the 2024 CosMx chemistry cut the FDR almost 10-fold in some tissues relative to 2023.
+- **Transcripts per cell.** CosMx (larger panel) gave the most transcripts and unique genes per cell; restricted to shared genes, the Xenium breast panel gave the most transcripts per cell in 21 of 22 combinations. After filtering, 95.97% (CosMx), 94.28% (Xenium) and 27.97% (MERSCOPE) of cells passed in the first 2024 TMA.
+- **Concordance with orthogonal data.** CosMx correlated best with TCGA bulk data (breast cancer Spearman 0.80, versus 0.64 for Xenium and 0.55 for MERSCOPE), but the authors showed that the difference largely disappears when only common genes are compared, so panel size, not chemistry, drove it.
+- **Segmentation precision.** Against manual annotation of 31,384 cells, precision in dense regions was 0.90 for CosMx and Xenium and 0.83 for MERSCOPE; all platforms did worse on elongated and sparse cells.
+- **Cell typing.** In breast cancer (2023 data) Xenium resolved nine cell types, CosMx eight and MERSCOPE six.
+
+**Lung adenocarcinoma and mesothelioma TMAs (Ozirmak Lermi et al. 2025).** CosMx, MERFISH and Xenium (uni- and multimodal) on serial 5 µm sections, compared with bulk RNA-seq, multiplex immunofluorescence, GeoMx and H&E, plus manual phenotyping by pathologists; the authors stress probe design as a determinant of data quality ([Ozirmak Lermi et al. 2025](https://doi.org/10.1038/s41467-025-63414-1)).
+
+**SPATCH (Ren et al. 2025).** Stereo-seq v1.3, Visium HD FFPE, CosMx 6K and Xenium 5K on colon adenocarcinoma, hepatocellular carcinoma and ovarian cancer, with CODEX and scRNA-seq of the same samples as ground truth; sensitivity, specificity, diffusion, segmentation, annotation and spatial clustering were evaluated ([Ren et al. 2025](https://doi.org/10.1038/s41467-025-64292-3)). Because it includes sequencing-based and imaging-based platforms in one design, it is a useful source for choosing between families.
+
+**Xenium on its own terms (Bilous et al. 2026).** More than 40 breast and lung sections with several panels; characterises noise, transcript spillover, panel performance and segmentation, and introduces SPLIT for decontamination ([Bilous et al. 2026](https://doi.org/10.1038/s41592-026-03089-8)). Sequencing-based platforms have their own comparison ([You et al. 2024](https://doi.org/10.1038/s41592-024-02325-3)).
+
+## 6.8 Why rankings change: chemistry, panel and normalisation
+
+The benchmarks above agree on some points and disagree on others, for reasons that can be identified.
+
+1. **Chemistry and software versions.** Wang and colleagues measured the same cores in 2023 and 2024: CosMx counts rose four-fold and the FDR fell by nearly 10-fold in some tissues after the base-calling update; Xenium changed by a median of 18% (a decrease); MERSCOPE fell eight-fold, attributed partly to different baking times. A ranking made on one version is a statement about that version. Always record the chemistry, panel and software version of any benchmark you cite or run.
+2. **Panel size and composition.** A 1,000-gene panel detects more genes in total than a 300-gene panel even if each gene is less sensitive. Comparing "transcripts per cell" without restricting to shared genes measures panel size.
+3. **Sample quality and pre-processing.** MERSCOPE's transcript counts depended strongly on the sample in the Wang study; FFPE blocks with low RNA integrity rank platforms differently from fresh-frozen tissue.
+4. **Segmentation.** Counts per cell depend on cell boundaries as well as on chemistry; precision changed with cell density and shape.
+5. **Metric definition.** FDR from negative probes and from blank barcodes differ, and "sensitivity" can mean per-gene counts, detected genes above noise, or correlation with a reference.
+
+> [!NOTE] Worked example: per-gene versus per-cell comparison
+>
+> Platform X has a 1,000-gene panel and 90 transcripts per cell; platform Y has a 300-gene panel and 60 transcripts per cell (invented numbers). Per cell, X looks 1.5 times better ($90 / 60$). Per gene, X gives $90 / 1000 = 0.09$ and Y gives $60 / 300 = 0.20$ transcripts per gene per cell: Y is $0.20 / 0.09 = 2.2$ times more sensitive per gene. If the 200 genes shared by the panels behave like the rest, X would give $0.09 \times 200 = 18$ and Y $0.20 \times 200 = 40$ transcripts per cell on the shared set. Both headlines are true; only the shared-gene comparison answers "which platform measures my 200 genes better". A second check on consistency: Wang and colleagues' ratios of about 2 (Xenium versus CosMx) and about 11 (CosMx versus MERSCOPE) multiply to 22, close to the 20-fold they report directly for Xenium versus MERSCOPE, which is what one expects if the comparisons are approximately transitive.
+
+**Atera.** 10x lists Atera as a product, with a whole-transcriptome panel of more than 18,000 genes, 625 mm² imageable area per slide and up to 4 slides per run ([10x Genomics: Atera](https://www.10xgenomics.com/platforms/atera)). Trade press reports availability expected in the second half of 2026 and comparisons with Xenium supplied by the vendor ([GEN 2026](https://www.genengnews.com/topics/omics/10x-genomics-unveils-atera-spatial-platform-at-aacr-meeting/)). No independent benchmark of Atera was found in the sources searched in December 2026; treat its sensitivity claims as unverified.
+
+## 6.9 Analysis models
+
+| Model | Key assumption | Used for | Tools | Limits |
+|---|---|---|---|---|
+| Error-correcting code decoding (nearest codeword) | Optical errors are rare and mostly 1-to-0; codewords are far apart in Hamming distance | MERFISH, Xenium and CosMx decoding | Vendor software | Multi-bit errors are discarded; sensitivity falls with crowding |
+| Poisson or negative-binomial count models | Counts of a spot or bin arise from a gamma–Poisson mixture | Binned sequencing-based data (Visium HD, Stereo-seq) | scanpy, Seurat, cell2location | Over-dispersion depends on bin size |
+| Reference-based deconvolution | A spot is a mixture of reference cell types | Visium, binned Visium HD, Stereo-seq, GeoMx | RCTD ([Cable et al. 2022](https://doi.org/10.1038/s41587-021-00830-w)); cell2location ([Kleshchevnikov et al. 2022](https://doi.org/10.1038/s41587-021-01139-4)) | Needs a matching reference; rare types unreliable |
+| Gene-expression mapping to a reference | Cells in the section are the same types as in a dissociated atlas | Imputing unmeasured genes onto panel-based data | Tangram ([Biancalani et al. 2021](https://doi.org/10.1038/s41592-021-01264-7)) | Imputed genes inherit the panel's noise and the reference's bias |
+| Transcript-aware segmentation | Transcripts of one cell share composition | Re-segmentation of imaging data | Baysor ([Petukhov et al. 2022](https://doi.org/10.1038/s41587-021-01044-w)); ProSeg ([Jones et al. 2025](https://doi.org/10.1038/s41592-025-02697-0)) | Sensitive to priors and cell density |
+| Control-based FDR models | Controls sample false calls like genes | QC of imaging runs (Section 5.8) | Custom code | Does not detect probe cross-hybridisation |
+
+Choice. For MERFISH-like data, decoding is not a decision you make: use the vendor pipeline and compare only the calls above the quality threshold. For whole-transcriptome sequencing data at spot or bin level, use deconvolution (RCTD, cell2location) and prefer methods that model counts. For panel data, use Tangram-like mapping only when you can validate imputed genes on measured ones.
+
+## 6.10 Research directions and applications
+
+### 6.10.1 Research directions
+
+- **Benchmarks that are re-run.** Because chemistry changes rankings (Section 6.8), the field needs benchmark datasets released with machine-readable metadata for chemistry, panel and software versions, and repeated after each update. SPATCH is a step in this direction because the data are available through a web server ([Ren et al. 2025](https://doi.org/10.1038/s41467-025-64292-3)).
+- **Whole-transcriptome imaging.** CosMx WTx and Atera shift the question from "which 300 genes?" to "how sensitive is a gene at the median expression level?"; independent benchmarks for both are still to appear.
+- **Joint RNA and protein on one section**, and multi-layer integration (Section 6.6) with cross-platform alignment.
+
+### 6.10.2 Applications
+
+- **Choosing a platform for an FFPE archive.** The benchmarks suggest checking, on a pilot of a few blocks, the on-target fraction, the FDR and the transcripts per cell on shared genes before committing a cohort. Where blocks are old, the Wang study showed one platform failing on RNA-poor TMAs, so quality pre-screening matters.
+- **Pathology–omics bridges.** Imaging platforms with protein on the same section can link RNA states to the immunophenotypes used in diagnostic pathology.
+- **Asia and Vietnam.** No verified imaging-platform study on a Vietnamese cohort was found (December 2026). A Japanese lung adenocarcinoma study combined spatial transcriptome sequencing with in situ RNA profiling in 30 patients ([Takano et al. 2024](https://doi.org/10.1038/s41467-024-54671-7)).
+
+## 6.11 Exercises
+
+<details>
+<summary><strong>Exercise 6.1.</strong> With the three codewords G1 = 11110000, G2 = 00111100 and G3 = 11001100, each pair is at Hamming distance 4. A read is 11010000. Which gene is it, and is the read corrected or discarded? What if the read is 10010000?</summary>
+
+Read 11010000 has distance 1 from G1, 5 from G2 and 3 from G3: unique nearest codeword G1, so the read is corrected to G1 (one bit lost). Read 10010000 has distance 2 from G1 and 4 from both G2 and G3: the nearest is G1 at distance 2, but with minimum distance 4 a 2-bit error is as close to some other codeword of a full-size code as it is to G1, so the scheme detects the error and discards the molecule instead of correcting it.
+</details>
+
+<details>
+<summary><strong>Exercise 6.2.</strong> Platform A (500 genes) gives 100 transcripts per cell; platform B (200 genes) gives 70. The two panels share 100 genes, on which A gives 30 and B gives 35 transcripts per cell. Which platform is better, per cell, per gene and on shared genes?</summary>
+
+Per cell: A (100 against 70). Per gene: A gives $100 / 500 = 0.20$, B gives $70 / 200 = 0.35$ transcripts per gene per cell, so B is better by a factor of $0.35 / 0.20 = 1.75$. On the shared 100 genes B gives 35 against 30, a ratio of $35 / 30 = 1.17$. The shared-gene comparison is the one that answers sensitivity; the per-cell headline mostly reflects panel size.
+</details>
+
+<details>
+<summary><strong>Exercise 6.3.</strong> A 2023 benchmark found platform P 10-fold less specific than platform Q; in 2024 P's vendor updated its base-calling. You are choosing a platform now. What do you do?</summary>
+
+Do not use the 2023 ranking. Look for a benchmark that reports the chemistry and software version you will use; if none exists, run a pilot of a few blocks from your own archive on both platforms, with the same panel genes where possible, and compute the on-target fraction, the FDR (formula in Section 5.8) and transcripts per cell on shared genes. Wang and colleagues observed an almost 10-fold FDR reduction for one platform between consecutive years, which is the size of effect that can reverse a ranking.
+</details>

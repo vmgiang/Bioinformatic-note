@@ -341,7 +341,7 @@ The weights are not the raw GWAS betas: methods shrink them using LD.
 
 ### 3.7 Biobank scale
 
-- **UK Biobank whole genomes** for 490,640 participants ([UK Biobank WGS Consortium 2025](https://doi.org/10.1038/s41586-025-09272-9)).
+- **UK Biobank whole genomes** for 490,640 participants, sequenced to a mean depth of 32.5× ([UK Biobank WGS Consortium 2025](https://doi.org/10.1038/s41586-025-09272-9)).
 - **All of Us** ([2024](https://doi.org/10.1038/s41586-023-06957-x)), with deliberately diverse recruitment.
 
 At this scale the bottlenecks are I/O and memory, not statistics. Columnar or block formats (pgen, BGEN, Hail MatrixTables) and distributed engines (Hail on Spark) run variant-level operations in parallel across a cluster. Two-step methods such as REGENIE exist because a full mixed model does not fit in memory at half a million samples.
@@ -366,9 +366,142 @@ Long reads change this:
 | SG10K ([Wu et al. 2019](https://doi.org/10.1016/j.cell.2019.09.019)) | Singapore Chinese, Malay and Indian genomes |
 | Vietnamese Genetic Variation Database ([Le et al. 2019](https://doi.org/10.1002/humu.23835)) | Early Kinh Vietnamese WGS and WES |
 | Southeast Asian panel ([Cengnata et al. 2024](https://doi.org/10.1038/s41525-024-00435-7)) | Imputation panel for native Southeast Asians |
-| **VN1K** ([Tran et al. 2026](https://doi.org/10.1038/s41467-026-75375-0)) | 1,011 Kinh Vietnamese genomes with a pangenome graph, multi-omics and phenotypes |
+| **VN1K** ([Tran et al. 2026](https://doi.org/10.1038/s41467-026-75375-0)) | 1,011 unrelated Kinh Vietnamese genomes (about 42 million variants, 90 thousand SVs) with a pangenome graph, multi-omics and phenotypes |
 
 In the VN1K evaluation on Vietnamese array data, a merged VN1K + SG10K panel imputed best, and VN1K-based panels also improved HLA imputation over 1000 Genomes alone. For Vietnamese GWAS, impute with a merged panel and fine-map with in-sample LD rather than an East Asian proxy.
+
+### 3.10 Low-pass sequencing and imputation
+
+**Principle.** Low-pass whole-genome sequencing (lpWGS, roughly 0.5–4× mean depth) reads each genome shallowly and recovers genotypes by imputation. At mean depth $c$ the number of reads covering a site is approximately Poisson($c$), so the fraction of sites with no read at all is $e^{-c}$: 61% at 0.5×, 37% at 1×, 1.8% at 4×. A single site is therefore almost uninformative, and the information comes from neighbours: the Li–Stephens model of Section 2.4 shares evidence across the reads that fall on the same haplotype segment and fills the rest from the reference panel. The input is a **genotype likelihood** (Section 1.4) for every site, not a hard call. The current tool is GLIMPSE2 ([Rubinacci et al. 2023](https://doi.org/10.1038/s41588-023-01438-3)), built to impute from the 150,119-genome UK Biobank panel and reported to keep high accuracy at rare variants and at very low coverage.
+
+> **Worked example: a genotype posterior from two reads.** One biallelic site, alternative-allele frequency $p = 0.2$ in the panel, per-base error $\varepsilon = 0.01$. The prior under Hardy–Weinberg is $(0.64, 0.32, 0.04)$ for RR, RA, AA.
+>
+> *Case A, one ref and one alt read.* Likelihood of the reads under RR: $(1-\varepsilon)\,\varepsilon = 0.0099$; under RA: $0.5 \times 0.5 = 0.25$; under AA: $\varepsilon\,(1-\varepsilon) = 0.0099$. Products with the prior: $0.006336$, $0.08$, $0.000396$; their sum is $0.086732$. Posterior $= (0.073, 0.922, 0.005)$. Two reads of opposite alleles almost prove a heterozygote.
+>
+> *Case B, one alt read only.* Likelihoods: RR $= \varepsilon = 0.01$; RA $= 0.5$; AA $= 1-\varepsilon = 0.99$. Products: $0.0064$, $0.16$, $0.0396$; sum $0.206$. Posterior $= (0.031, 0.777, 0.192)$, dosage $= 0.777 + 2 \times 0.192 = 1.16$. A single read cannot separate RA from AA.
+>
+> *Case C, the same read with a haplotype-informed prior.* Suppose the neighbouring sites place this person on a haplotype segment where the panel gives prior $(0.90, 0.09, 0.01)$ at this site. The posterior becomes $(0.141, 0.704, 0.155)$. The reads were identical; the answer changed because the prior now carries the neighbours' information. This is what imputation adds, and it is why panel match matters more than depth below about 1×.
+>
+> *Data volume.* At 0.5× a 3.1 Gb genome needs $0.5 \times 3.1 = 1.55$ Gb of sequence, about 5.2 million 2 × 150 bp read pairs, against $30 \times 3.1 = 93$ Gb at 30×: a 60-fold difference in sequence per sample (library preparation and handling costs do not scale this way, so check actual per-sample quotes).
+
+**Accuracy by minor allele frequency (MAF).** Common variants (MAF above about 5%) are imputed well from almost any depth if the panel matches the ancestry; accuracy then falls with MAF because fewer panel haplotypes carry the allele and a shallow read set rarely contains the allele itself. Empirical comparisons with arrays:
+
+- [Li et al. 2021](https://doi.org/10.1101/gr.266486.120) sequenced 120 1000 Genomes samples at 0.5× and 1× and genotyped the same samples on the Illumina Global Screening Array (GSA). Imputed lpWGS gave more GWAS power than the imputed array and more accurate polygenic scores from effective coverage of about 0.5× upward.
+- [Chat et al. 2022](https://doi.org/10.3389/fgene.2021.790445) sequenced 72 Europeans at 0.4× and compared them with the GSA-MD array against 30× truth: non-reference concordance was 0.90 versus 0.88 for SNPs and 0.86 versus 0.83 for indels, with mean imputation $R^2$ of 0.93 for SNPs.
+
+**Decision rules.**
+
+- Use lpWGS when a well-matched panel exists, when variants not on any array (indels, population-specific SNPs) matter, or when the same data will later be re-imputed against a larger panel. Higher depth (1× and above) improves rare-variant dosages; the comparisons above suggest about 0.5× already suffices for common-variant GWAS and polygenic scores.
+- Use an array when the ancestry has no matched panel, when per-sample turnaround and a fixed marker set matter (clinical reporting), or when lab pipelines for the array already exist.
+- Never convert to hard calls before testing: carry genotype probabilities or dosages into the association model.
+
+**Pitfalls.** (1) Coverage that varies between batches changes imputation accuracy, so check that mean depth and the per-sample imputation INFO score are balanced between cases and controls. (2) Reference bias pulls low-coverage genotypes towards the reference allele; compare imputed allele frequencies with the panel and with any array-typed subset. (3) Do not estimate kinship or run PCA on raw low-pass genotypes without imputation. (4) The per-variant INFO score, not the average, is what to filter on.
+
+### 3.11 Rare-variant association with unbalanced case–control data
+
+**The problem.** Biobank case–control phenotypes are often very unbalanced: a disease with 0.2% prevalence gives 200 cases in 100,000 people. The score test (the default in fast tools, Section 2.5) fits the null model once, then evaluates for each variant
+
+$$
+T = \sum_i g_i\,(y_i - \hat\mu_i), \qquad \mathrm{Var}(T) \approx \sum_i g_i^2\,\hat\mu_i(1-\hat\mu_i),
+$$
+
+where $g_i$ is the genotype or dosage and $\hat\mu_i$ the fitted probability under the null. It refers $T/\sqrt{\mathrm{Var}(T)}$ to a standard normal. That is fine when many carriers and many cases contribute, since $T$ is then a sum of many small independent terms. With rare variants *and* rare cases, $T$ is built from a handful of terms and is strongly skewed, and the normal approximation puts far too much probability in the tail. The result is inflated type I error, worst at the small-$P$ end that matters for genome-wide significance.
+
+> **Worked example: normal approximation versus exact.** 100,000 people, 1,000 cases (prevalence 1%, so $\hat\mu = 0.01$ for everyone in an intercept-only null). A variant has minor allele count 10 in 10 different carriers. Under the null the number of cases among the carriers is Binomial(10, 0.01).
+>
+> 1. Observe one case among the 10 carriers. $T = 1 - 10 \times 0.01 = 0.9$.
+> 2. $\mathrm{Var}(T) = 10 \times 0.01 \times 0.99 = 0.099$, so $z = 0.9/\sqrt{0.099} = 2.86$ and the normal one-sided $P = 0.0021$.
+> 3. The exact probability of at least one case among 10 carriers is $1 - 0.99^{10} = 0.0956$.
+> 4. The normal approximation reports a $P$ value 45 times too small. The skewness of $T$ is $(1-2\mu)/\sqrt{n\mu(1-\mu)} = 3.11$, far from the 0 that a normal assumes.
+>
+> **Saddlepoint approximation (SPA).** Instead of assuming normality, use the whole distribution of $T$ through its cumulant generating function $K(t) = 10\,[\ln(1-\mu+\mu e^{t}) - \mu t]$. Solve $K'(\hat t) = 0.9$, which gives $\hat t = 2.398$; then $w = \mathrm{sign}(\hat t)\sqrt{2(\hat t \cdot 0.9 - K(\hat t))} = 1.700$ and $v = \hat t \sqrt{K''(\hat t)} = 2.275$, and the Lugannani–Rice tail is $P \approx 1 - \Phi\!\left(w + \tfrac{1}{w}\ln\tfrac{v}{w}\right) = 0.031$. SPA is 3 times too small instead of 45 times: much better, but still anticonservative here because with only 10 carriers $T$ is discrete. This is why rare-variant pipelines also impose a minimum minor allele count.
+
+**Firth correction.** Logistic regression of a rare binary trait on a rare variant suffers *separation*: if all carriers are cases the maximum-likelihood odds ratio is infinite. Firth's penalised likelihood ([Firth 1993](https://doi.org/10.1093/biomet/80.1.27); [Heinze and Schemper 2002](https://doi.org/10.1002/sim.1047)) adds a Jeffreys-prior penalty that keeps the estimate finite and removes first-order bias.
+
+> **Worked example: Firth with a zero cell.** 500 cases and 49,500 controls. Three cases and no controls carry the variant, so the 2 × 2 table has carrier cases $a = 3$, carrier controls $b = 0$, non-carrier cases $c = 497$, non-carrier controls $d = 49{,}500$. The maximum-likelihood odds ratio $ad/(bc)$ divides by zero. For a single binary covariate the Firth estimate equals the odds ratio after adding 0.5 to every cell: $(3.5 \times 49{,}500.5)/(0.5 \times 497.5) = 696.5$, which matches a full iterative Firth fit ($\hat\beta = 6.546$, $e^{6.546} = 696.5$). The estimate is finite, and the likelihood-ratio or penalised-likelihood confidence interval, not the Wald interval, should be reported.
+
+**How the tools combine them.**
+
+- **SAIGE** applies SPA to the score statistic of a generalised linear mixed model, which was designed to control type I error under extreme case–control imbalance ([Zhou et al. 2018](https://doi.org/10.1038/s41588-018-0184-y); SPA for the score test was introduced by [Dey et al. 2017](https://doi.org/10.1016/j.ajhg.2017.05.014)). **SAIGE-GENE+** extends it to gene-based tests and fixes inflation seen in variance-component tests restricted to MAF at or below 0.1% ([Zhou et al. 2022](https://doi.org/10.1038/s41588-022-01178-w)).
+- **REGENIE** runs a fast score test for every variant and re-tests with Firth regression those that pass a $P$-value threshold, so the slow step is only paid where it matters ([Mbatchou et al. 2021](https://doi.org/10.1038/s41588-021-00870-7)).
+
+**Choosing.** Balanced case–control or quantitative traits and common variants: the plain score or Wald test is fine. Unbalanced binary traits with MAF above about 1%: SPA is enough. Very rare variants, very low case counts, or any zero cell: Firth (or exact methods), and aggregate into gene-based masks (Section 3.5) instead of testing single variants. Always check a QQ plot stratified by MAC bin; inflation concentrated in the lowest bin is the signature of a failing approximation.
+
+### 3.12 Local ancestry and admixture-aware GWAS
+
+**Global versus local ancestry.** *Global ancestry* is one set of proportions per person (for example 80% ancestry A, 20% ancestry B), estimated with ADMIXTURE or PCA (Section 2.3). *Local ancestry inference (LAI)* labels each chromosomal segment with the ancestry it came from. After admixture, recombination breaks chromosomes into tracts of alternating ancestry; the tracts get shorter every generation.
+
+> **Worked example: expected tract length.** For a single admixture pulse $g$ generations ago in which ancestry A contributed a fraction $\alpha$, the mean length of an A tract is about $1/(g(1-\alpha))$ Morgans. With $g = 10$ and $\alpha = 0.8$: $1/(10 \times 0.2) = 0.5$ M = 50 cM. The minor ancestry ($\alpha = 0.2$) has tracts of $1/(10 \times 0.8) = 0.125$ M = 12.5 cM. Short tracts mean LAI needs dense, accurate phased data and reference haplotypes that resemble the true sources.
+
+**Tools.** **RFMix** ([Maples et al. 2013](https://doi.org/10.1016/j.ajhg.2013.06.020)) classifies windows with random-forest classifiers inside a conditional random field. **FLARE** ([Browning et al. 2023](https://doi.org/10.1016/j.ajhg.2022.12.010)) is a Li–Stephens-type hidden Markov model that copies from ancestry-labelled reference haplotypes and is designed for large reference panels and many admixed samples. Both need phased input and a reference panel with labelled source populations; the usual failure is a missing or poorly matched source (for example an unsampled Southeast Asian component), which is assigned silently to the closest available label. Check the per-ancestry tract-length distribution against the expected value above.
+
+**Admixture-aware GWAS (Tractor).** A standard GWAS treats an allele as the same regardless of which ancestry segment it sits on, which is wrong if LD, allele frequency or effect size differs by ancestry. **Tractor** ([Atkinson et al. 2021](https://doi.org/10.1038/s41588-020-00766-y)) first corrects phase switch errors, then splits each person's alternative-allele dosage by ancestry of origin and fits
+
+$$
+y = \beta_0 + \beta_A\,x_A + \beta_B\,x_B + \gamma\,L + \text{covariates},
+$$
+
+where $x_A$ and $x_B$ are the counts of the alternative allele sitting on A-ancestry and B-ancestry segments, and $L$ is the local ancestry dosage at that locus (which absorbs ancestry-driven phenotype differences). It reports ancestry-specific effects, and the original paper shows power gains in admixed cohorts. Use it when the cohort has at least two sizeable ancestry components, you have a matched LAI reference, and ancestry-specific effects or LD are plausible; otherwise a mixed model with global PCs (Section 2.5) is simpler and robust.
+
+### 3.13 Ancestry-aware polygenic scores
+
+**Why scores lose accuracy.** The expected squared correlation between score and trait in a target population depends on three things that all differ between populations: how well the score's SNPs tag the causal variants (LD), the allele frequencies of those variants (the variance they contribute), and the true effect sizes. [Martin et al. 2019](https://doi.org/10.1038/s41588-019-0379-x) showed the consequence at population level. [Ding et al. 2023](https://doi.org/10.1038/s41586-023-06079-4) showed that accuracy also falls individual by individual along the genetic-ancestry continuum: across 84 traits, genetic distance from the training data correlated with accuracy at $r = -0.95$ (UK Biobank and the ATLAS biobank), even inside labelled "homogeneous" groups. Treat ancestry as continuous, not as a categorical label. Fig. 1.10 shows the same pattern in a simulation in which the causal effect sizes are identical in every population, so only LD and allele frequency change.
+
+{{< figure src="images/guide/g1_prs_portability.png" caption="**Fig. 1.10 | Polygenic score accuracy falls with genetic distance from the discovery population.** Simulated score built from 300 causal variants (heritability 0.5 in every population), each represented by a tag SNP with *r* = 0.95 in the discovery population and weights estimated from a GWAS of 100,000 people. In each target population, allele frequencies drift with genetic distance (Balding–Nichols model, *F*<sub>ST</sub> 0 to 0.15) and the tag–causal correlation weakens at random. **a**, Score *R*² in each target population (grey, 20 replicate draws; blue, mean). **b**, Accuracy relative to the discovery population. Effect sizes are the same in every population, so the whole loss comes from LD and allele frequency. Data are simulated." >}}
+
+> **Worked example: how $R^2$ falls when LD and allele frequency differ.** One causal SNP with effect $\beta = 0.25$ trait SD per allele, and one tag SNP used in the score. Assume the trait has unit variance in both populations.
+>
+> *Source population:* causal allele frequency $p_S = 0.30$, so the causal SNP explains $v_S = 2 \times 0.30 \times 0.70 \times 0.25^2 = 0.02625$. The tag has $r^2_S = 0.9$ with the causal SNP, so the weight learned in the source gives $R^2_S = 0.9 \times 0.02625 = 0.0236$ (2.4%).
+>
+> *Target population:* causal allele frequency $p_T = 0.10$: $v_T = 2 \times 0.10 \times 0.90 \times 0.25^2 = 0.01125$. The tag has weaker LD, $r^2_T = 0.5$. Because the score uses the tag with the source-trained weight, its squared correlation with the trait is $R^2_T = r^2_T\,v_T = 0.5 \times 0.01125 = 0.0056$ (0.56%).
+>
+> *Decomposition:* $R^2_T/R^2_S = (r^2_T/r^2_S) \times (v_T/v_S) = 0.556 \times 0.429 = 0.238$. The score keeps 24% of its source accuracy: the LD factor retains 0.556 and the allele-frequency factor retains 0.429, and the two multiply. Differences in effect size would reduce it further. Methods that use several GWAS (PRS-CSx, [Ruan et al. 2022](https://doi.org/10.1038/s41588-022-01054-7)) or a target-ancestry GWAS recover the LD term; they cannot fix a variant that is not polymorphic in the target.
+
+**Calibration across ancestries.** $R^2$ is unaffected by shifting or rescaling a score, but a clinical threshold is. If the score distribution in a target population is shifted, a cut-off set in the source flags the wrong fraction.
+
+> **Worked example: flagging under a shift.** Suppose the score is approximately standard normal in the source and normal with the same variance but mean $+0.47$ SD in the target. The source top-20% cut-off is $z = 0.842$. In the target the fraction above it is $1 - \Phi(0.842 - 0.47) = 1 - \Phi(0.372) = 35.5\%$ instead of 20%. A shift of that size is not hypothetical: see the Vietnamese example in Section 4.2.
+
+Practical rules: report scores as ancestry-adjusted z-scores (regress the score on genetic PCs, then standardise the residual by the PC-predicted variance) or within a matched reference; check calibration slope and intercept of predicted against observed risk in each ancestry stratum; and never apply a source-ancestry percentile threshold to another population without local recalibration.
+
+**Reporting standards and sharing.** The polygenic risk score reporting standards (PRS-RS; [Wand et al. 2021](https://doi.org/10.1038/s41586-021-03243-6)) list what a paper must state: the GWAS and training data with ancestry and sample size, how variants were selected, the weights and the genome build, the validation sample and its ancestry, and the performance measures with confidence intervals. The PGS Catalog ([Lambert et al. 2021](https://doi.org/10.1038/s41588-021-00783-5)) stores scores in a harmonised format with that metadata, so you can apply published weights with PLINK 2 or pgsc_calc and report the ancestry of your evaluation sample. Check the genome build and the effect-allele column first: strand and allele mismatches are the commonest silent error in applying a catalogue score.
+
+### 3.14 Privacy and federated analysis
+
+**What can leak.** Individual genotypes identify people, and so, with enough SNPs, can aggregate statistics: [Homer et al. 2008](https://doi.org/10.1371/journal.pgen.1000167) showed that allele frequencies from a mixture or study group can reveal whether a known individual is in it. [Shringarpure and Bustamante 2015](https://doi.org/10.1016/j.ajhg.2015.09.010) showed that even the yes/no answers of a variant-presence Beacon can disclose membership after enough queries. The risk grows with the number of SNPs released, shrinks with group size, and is highest when a reference genome of the target is available. Practical consequences: release summary statistics, not genotype counts per variant, when the group is small; apply minimum-count thresholds; control access (data access committees, trusted research environments).
+
+**Sharing summary statistics.** The standard currency is a per-variant file (chromosome, position, alleles, effect allele frequency, $\hat\beta$, SE, $P$, $N$) in a harmonised format. Fixed-effect inverse-variance meta-analysis ([METAL, Willer et al. 2010](https://doi.org/10.1093/bioinformatics/btq340)) combines cohorts without moving individual-level data:
+
+$$
+\hat\beta_{\text{meta}} = \frac{\sum_k w_k \hat\beta_k}{\sum_k w_k}, \qquad w_k = \frac{1}{\mathrm{SE}_k^2}, \qquad \mathrm{SE}_{\text{meta}} = \frac{1}{\sqrt{\sum_k w_k}} .
+$$
+
+> **Worked example: three-cohort meta-analysis.** Cohort estimates $(\hat\beta, \mathrm{SE})$: $(0.10, 0.04)$, $(0.06, 0.03)$, $(0.14, 0.05)$. Weights: $625$, $1111.1$, $400$; total $2136.1$. $\hat\beta_{\text{meta}} = (62.5 + 66.7 + 56.0)/2136.1 = 0.0867$; $\mathrm{SE}_{\text{meta}} = 1/\sqrt{2136.1} = 0.0216$; $z = 4.01$, $P = 6.2 \times 10^{-5}$. Heterogeneity: Cochran's $Q = \sum w_k(\hat\beta_k - \hat\beta_{\text{meta}})^2 = 2.04$ on 2 degrees of freedom, $I^2 = (Q-2)/Q = 1.9\%$: no evidence of heterogeneity. Meta-analysis of per-cohort linear-regression estimates approximates, but does not exactly equal, pooled analysis; the difference is small if the same covariates are used and cohorts are not tiny. Differences in ancestry and LD between cohorts argue for random-effects or ancestry-aware meta-analysis (Section 3.13).
+
+**Federated and secure analysis.** When even summary statistics cannot leave a site, or when the analysis (for example PCA or a mixed model) needs individual-level data from all sites, cryptographic methods let sites compute jointly: secure multiparty computation for GWAS ([Cho et al. 2018](https://doi.org/10.1038/nbt.4108)), the sfkit toolkit that packages secure GWAS and PCA for non-specialists ([Mendelsohn et al. 2023](https://doi.org/10.1093/nar/gkad464)), and SF-GWAS, which supports PCA- and mixed-model-based pipelines and was demonstrated on a UK Biobank cohort of 410,000 individuals ([Cho et al. 2025](https://doi.org/10.1038/s41588-025-02109-1)). Federated analysis protects data location and gives formal guarantees about what is revealed; it does not remove the need for QC, harmonised phenotypes and matching genome builds at every site.
+
+**GA4GH Beacon v2.** Beacon is a discovery protocol of the Global Alliance for Genomics and Health ([Rehm et al. 2021](https://doi.org/10.1016/j.xgen.2021.100029) describe the GA4GH standards). Version 1 answered one question with yes or no: "does this dataset contain this variant?". Version 2 ([Rambla et al. 2022](https://doi.org/10.1002/humu.24369)) is a REST API with a defined data model; queries can ask for a boolean, a count or records, filter on ontology terms and phenotypes, and return case-level information when permitted. Basic use: a client sends the assembly, reference name, position, and reference and alternate bases; each Beacon replies at the granularity its access policy allows; a Beacon network forwards one query to many sites. Because answers can be combined to infer membership, Beacons should rate-limit queries and set a minimum count.
+
+### 3.15 Analysis models
+
+| Model | Key assumption | Used for | Tools | Limits |
+|---|---|---|---|---|
+| Linear / logistic regression | Independent samples; correct covariates; additive allele effect | Single-variant GWAS in unrelated people | PLINK 2, REGENIE step 2 | Confounded by relatedness; separation at low counts |
+| Firth penalised logistic | Jeffreys-prior penalty reduces small-sample bias | Rare variants, zero cells, rare binary traits | PLINK 2, REGENIE, `logistf` | Slower; use for variants that pass a screen |
+| Score test with SPA | Null model fitted once; tail from the exact cumulant function | Unbalanced case–control at biobank scale | SAIGE, SAIGE-GENE+ | Still approximate at very small minor allele count |
+| Linear mixed model (LMM) | Polygenic effect with covariance $\sigma_g^2 K$ | Relatedness and fine structure; $h^2$ | BOLT-LMM, REGENIE, GCTA | Needs large memory or a two-step approximation; proximal contamination if the test SNP is in $K$ |
+| Li–Stephens hidden Markov model | Each haplotype is a mosaic of reference haplotypes with rare mutation | Phasing, imputation, local ancestry | SHAPEIT5, Beagle, GLIMPSE2, FLARE | Needs a matched panel; rare-variant accuracy depends on panel size |
+| SuSiE / FINEMAP / ABF | One or few causal variants per locus; LD matrix correct | Credible sets and PIPs | SuSiE-RSS, FINEMAP, PolyFun | Wrong with mismatched LD; assumes causal variant is in the data |
+| LD score regression | $E[\chi^2_j]$ increases linearly with LD score | $h^2$, genetic correlation, confounding, enrichment | LDSC, S-LDSC | Needs a matched LD reference; weak for small $N$ or small $h^2$; poor in admixed samples |
+| Mendelian randomisation (IVW, MR-Egger, weighted median) | Instruments relevant, independent of confounders, no direct path to outcome | Causal effect of an exposure | TwoSampleMR, MendelianRandomization | IVW is biased by directional pleiotropy; Egger loses power; weighted median needs at least half the weight from valid instruments |
+| Burden / SKAT / ACAT | Rare variants in a unit share direction (burden), vary in direction (SKAT), or are combined by Cauchy | Gene-based tests on sequence data | REGENIE, SAIGE-GENE+, SKAT, STAAR | Depend on mask definition; ACAT is one combined $P$ and gives no effect size |
+| Bayesian shrinkage polygenic score | Effects drawn from a prior (point-normal, continuous shrinkage, annotation mixture) | Polygenic scores | LDpred2, PRS-CS, PRS-CSx, SBayesRC | Need a matched LD reference; weak portability across ancestries |
+| Tractor ancestry-specific regression | Allele effects may differ by ancestry of origin | Admixed GWAS | Tractor | Needs accurate phasing and local ancestry |
+
+For Mendelian randomisation, the inverse-variance-weighted (IVW) estimator ([Burgess et al. 2013](https://doi.org/10.1002/gepi.21758)) pools per-instrument ratio estimates; MR-Egger ([Bowden et al. 2015](https://doi.org/10.1093/ije/dyv080)) adds an intercept to detect directional pleiotropy; the weighted median ([Bowden et al. 2016](https://doi.org/10.1002/gepi.21965)) tolerates up to half the weight from invalid instruments.
+
+> **Worked example: IVW from three instruments.** Instrument effects on exposure $\hat\beta_X$ = 0.10, 0.20, 0.15 and on outcome $\hat\beta_Y$ = 0.03, 0.05, 0.045 with outcome SEs 0.010, 0.012, 0.010. Wald ratios $\hat\beta_Y/\hat\beta_X$ = 0.30, 0.25, 0.30 with SEs $\mathrm{SE}_Y/|\hat\beta_X|$ = 0.100, 0.060, 0.067. Inverse-variance weights $1/\mathrm{SE}^2$ = 100, 278, 225; the IVW estimate is $0.277$ with SE $0.041$. The three ratios agree closely, which is what valid instruments should show; wide spread would suggest pleiotropy.
+
+**Which model when.** Start from the data type and the failure you must avoid. For a quantitative trait in a related cohort use an LMM; for a binary trait with imbalance use SPA or Firth; for rare variants aggregate and then use a gene-based test; for a locus use fine-mapping with in-sample LD; for a genome-wide summary of architecture use LDSC; for prediction use a shrinkage score trained on the ancestry nearest the target. When two models disagree on a signal, suspect the assumption, not the software: check LD reference, relatedness, case–control imbalance and ancestry first.
 
 ## 4. Future directions (2024–2026)
 
@@ -377,6 +510,23 @@ In the VN1K evaluation on Vietnamese array data, a merged VN1K + SG10K panel imp
 - **Multi-ancestry fine-mapping** (SuSiEx, MESuSiE) that shares causal variants across populations while allowing different LD.
 - **Calibrated absolute-risk PGS** for diverse ancestries, with reporting standards.
 - **Long-read population panels** that let short-read cohorts impute SVs and tandem repeats.
+
+### 4.1 Research directions
+
+- **Low-pass sequencing as the default cohort assay.** GLIMPSE2 against the 150,119-genome UK Biobank panel ([Rubinacci et al. 2023](https://doi.org/10.1038/s41588-023-01438-3)) removed the compute barrier; the open questions are panels matched to under-represented ancestries and joint calling of rare variants and structural variants from shallow data.
+- **Individual-level, continuous ancestry in prediction.** Ding et al. ([2023](https://doi.org/10.1038/s41586-023-06079-4)) show that accuracy varies along the ancestry continuum, which argues for scores and error bars that are functions of an individual's genetic distance from the training data, not of a population label.
+- **Admixture-aware testing and scores.** Local ancestry (FLARE, RFMix) combined with ancestry-specific effects (Tractor) for GWAS, and local-ancestry-aware weights for polygenic scores, remain under development for cohorts with three or more source ancestries.
+- **Rare-variant tests with calibrated tails.** SPA and Firth are approximations; extending set-based tests to non-coding units while keeping type I error controlled at MAC below 10 is unsolved at biobank scale.
+- **Secure federation at biobank scale.** SF-GWAS ([Cho et al. 2025](https://doi.org/10.1038/s41588-025-02109-1)) ran PCA- and mixed-model-based GWAS on 410,000 UK Biobank individuals under secure computation; extending this to rare-variant tests, fine-mapping and polygenic-score training is the next step, together with Beacon v2 networks for discovery.
+
+### 4.2 Applications
+
+- **Clinical genetics and drug targets.** Whole-genome data from 490,640 UK Biobank participants, sequenced to a mean depth of 32.5× on Illumina NovaSeq 6000 machines, improve genotyping of structural variants and of coding and UTR variation relative to exome sequencing ([UK Biobank WGS Consortium 2025](https://doi.org/10.1038/s41586-025-09272-9)). It is the current base for whole-genome rare-variant and structural-variant association in a single biobank.
+- **Population-specific resources in Vietnam.** VN1K ([Tran et al. 2026](https://doi.org/10.1038/s41467-026-75375-0)) reports high-depth short-read WGS of 1,011 unrelated Vietnamese people, about 42 million variants including 7 million short indels and 90 thousand structural variants, a pangenome-graph reference, a long-read methylation profile, an imputation panel with high accuracy for the Vietnamese population, and loci for hepatitis B infection, triglycerides, LDL-C, glucose, HbA1c, ALT and AST.
+- **Polygenic risk in Vietnamese women.** In 892 breast-cancer patients and 735 controls, a score of 34 SNPs reached AUC 0.61 (95% CI 0.56–0.68); women in the top 1% had an odds ratio of 5.09 against 0.21 in the bottom 1% ([Vinh et al. 2024](https://doi.org/10.1038/s44276-024-00100-7)). The modest AUC and small training set show why local data are needed before screening recommendations.
+- **Calibration of European scores in Southeast Asians** *(preprint)*. Four European-derived coronary-artery-disease scores from the PGS Catalog, applied to 1000 Genomes Vietnamese Kinh samples, were not consistently calibrated: the standardised score of the primary score was +0.47 SD above the European mean, and 22.2–57.6% of Kinh were flagged "high risk" by the European top-20% threshold, depending on the score ([Hoang et al. 2026](https://doi.org/10.64898/2026.07.10.26357796), *preprint*). This is the situation sketched in the worked example of Section 3.13; the authors stress that distribution shift bounds but does not quantify the loss in accuracy, which needs phenotyped data.
+- **Polygenic plus transcriptional risk** *(preprint)*. In 550 Vietnamese samples across nine diseases, with VN1K controls, incremental liability $R^2$ of polygenic scores ranged from 1.8% (chronic kidney disease) to 8.3% (coronary artery disease), and adding transcriptional risk scores raised it for all nine ([Nguyen et al. 2025](https://doi.org/10.64898/2025.12.08.25341869), *preprint*).
+- **Low-pass sequencing in practice.** Peer-reviewed comparisons of lpWGS and arrays are in European and mixed African–European samples ([Li et al. 2021](https://doi.org/10.1101/gr.266486.120); [Chat et al. 2022](https://doi.org/10.3389/fgene.2021.790445)); No peer-reviewed lpWGS-versus-array comparison in a Vietnamese cohort was found, so for Vietnamese studies treat the choice as something to benchmark on a pilot subset against the VN1K-based panel.
 
 ## 5. Bridge to the other chapters
 
@@ -418,4 +568,22 @@ Sum = 101. PIPs: 0.495, 0.495, 0.010. The first two sum to 0.99, so the 95% cred
 <summary>6. KING reports kinship 0.13 for a pair. How are they related?</summary>
 
 0.13 lies between 0.088 and 0.177: second degree (half-siblings, grandparent–grandchild, avuncular). Keep one of the pair in an analysis that assumes unrelated samples, or use a mixed model.
+</details>
+
+<details>
+<summary>7. At a site with alternative-allele frequency 0.2 and error rate 0.01, a low-pass sample has a single read showing the reference allele. Give the genotype posterior and the dosage.</summary>
+
+Prior (0.64, 0.32, 0.04). Likelihoods: RR $= 0.99$, RA $= 0.5$, AA $= 0.01$. Products: $0.6336$, $0.16$, $0.0004$; sum $0.7940$. Posterior $= (0.798, 0.202, 0.0005)$; dosage $= 0.202 + 2 \times 0.0005 = 0.203$. One reference read raises the RR probability only from 0.64 to 0.80, because a heterozygote shows the reference allele half the time.
+</details>
+
+<details>
+<summary>8. A rare variant has 4 carrier cases, 0 carrier controls, 96 non-carrier cases and 900 non-carrier controls. Why can the maximum-likelihood odds ratio not be used, and what is the Firth estimate?</summary>
+
+The zero cell makes $ad/(bc) = (4 \times 900)/(0 \times 96)$ infinite (complete separation). For one binary covariate, the Firth estimate equals the odds ratio after adding 0.5 to each cell: $(4.5 \times 900.5)/(0.5 \times 96.5) = 84.0$. Report a penalised-likelihood confidence interval, not a Wald interval, and treat an estimate from four carrier cases as hypothesis-generating.
+</details>
+
+<details>
+<summary>9. A causal SNP has effect 0.2 SD per allele. In the source population its frequency is 0.4 and the score tag has r² = 0.8 with it; in the target the frequency is 0.2 and r² = 0.4. By what factor does the score's R² fall? Assume unit trait variance.</summary>
+
+Source: $v_S = 2 \times 0.4 \times 0.6 \times 0.2^2 = 0.0192$, $R^2_S = 0.8 \times 0.0192 = 0.01536$. Target: $v_T = 2 \times 0.2 \times 0.8 \times 0.2^2 = 0.0128$, $R^2_T = 0.4 \times 0.0128 = 0.00512$. The ratio is $0.00512/0.01536 = 0.333$, which equals the LD factor $0.4/0.8 = 0.5$ times the frequency factor $0.0128/0.0192 = 0.667$. The score keeps one third of its accuracy.
 </details>

@@ -65,9 +65,45 @@ A shift from 0.50 to 0.46 is small at one site, but it is systematic, and it add
 
 Reference bias matters most for allele-specific expression, binding QTLs and low-depth genotype calls, where a test against 0.5 is the whole analysis.
 
+### 1.5 File formats and coordinates
+
+A graph is only useful if you can store it, name its haplotypes and say *where* a variant is. Four conventions do this work.
+
+**GFA (Graphical Fragment Assembly)** ([GFA 1 specification](https://github.com/GFA-spec/GFA-spec/blob/master/GFA1.md)) is a tab-separated text format; the first letter of each line gives its type.
+
+| Line | Meaning | Example |
+|---|---|---|
+| `S` | segment (node): id and sequence | `S 4 TG` |
+| `L` | link (edge): from-node, orientation, to-node, orientation, overlap | `L 1 + 2 + 0M` |
+| `P` | path: a named, ordered list of oriented segments | `P H3 1+,2+,4+,5+,6+ *` |
+| `W` | walk (GFA 1.1): a haplotype as a sample, haplotype index, contig, interval and orientation string | `W HG002 1 chr1 0 10 >1>2>4>5>6` |
+
+Orientation matters because DNA has two strands: `1+` means "read node 1 forwards", `1-` means "read it as its reverse complement". In a `W` line the same information is written `>` (forward) and `<` (reverse). `W` lines (GFA 1.1) carry sample, haplotype index, contig and interval as separate fields, which is how haplotype-resolved graphs are normally written.
+
+**PanSN (pangenome sequence naming)** ([PanSN specification](https://github.com/pangenome/PanSN-spec)) is the naming convention `sample#haplotype#contig`. By convention a haploid reference gets haplotype `0` (for example `CHM13#0#chr1`) and a phased diploid sample gets `1` and `2` (`HG002#1#chr1`, `HG002#2#chr1`). Tools such as odgi, PGGB and vg split on `#` to subset by sample or chromosome, so a contig named without the two separators silently breaks them.
+
+**rGFA (reference GFA)** is the dialect written by minigraph. Every segment carries three tags: `SN:Z:` (the name of the *stable sequence* it comes from), `SO:i:` (its offset on that sequence) and `SR:i:` (its *rank*; 0 is the reference backbone, 1 is sequence added by the first non-reference assembly, and so on). Stable coordinates are the answer to "where is this node?": a node of rank 0 has a real linear coordinate, and a node of rank ≥ 1 is addressed through the contig that contributed it ([Li et al. 2020](https://doi.org/10.1186/s13059-020-02168-z)).
+
+**GBZ** ([Sirén and Paten 2022](https://doi.org/10.1093/bioinformatics/btac656)) is vg's compressed single-file graph: the node sequences plus a **GBWT** index of the haplotype paths. The GBWT stores each haplotype as a string of oriented node identifiers and can answer "which haplotypes contain this walk?" quickly, which is what Giraffe and haplotype sampling need. Plain GFA is for exchange and inspection; GBZ is for mapping.
+
+> **Worked example: walking the three-haplotype GFA with offsets.**
+> Node lengths: node 1 = 3 bp, 2 = 1, 3 = 1, 4 = 2, 5 = 2, 6 = 2. The offset of a node on a path is the sum of the lengths of the nodes before it.
+>
+> | Path | Walk | Offsets (0-based, half-open) | Length |
+> |---|---|---|---|
+> | H1 | 1→2→4→6 | node 1 [0,3), node 2 [3,4), node 4 [4,6), node 6 [6,8) | 3+1+2+2 = 8 bp |
+> | H2 | 1→3→4→6 | node 1 [0,3), node 3 [3,4), node 4 [4,6), node 6 [6,8) | 8 bp |
+> | H3 | 1→2→4→5→6 | node 1 [0,3), node 2 [3,4), node 4 [4,6), node 5 [6,8), node 6 [8,10) | 3+1+2+2+2 = 10 bp |
+>
+> Node 6 starts at 6 on H1 and H2 but at 8 on H3: the 2 bp insertion shifts everything downstream by +2. A coordinate on H3 is therefore not a coordinate on H1, which is the reason a graph needs either a reference path to project onto or stable (SN/SO) coordinates. Check: reading H3 node by node gives `ACG`+`T`+`TG`+`CC`+`CA` = `ACGTTGCCCA`, 10 characters.
+
+Fig. 2.3 puts the three conventions side by side for one small bubble: the GFA text, the graph it describes, and the VCF record that `vg deconstruct` reports on the reference path (Section 2.2).
+
+{{< figure src="images/guide/g2_pansn.png" caption="**Fig. 2.3 | One bubble in three representations.** **a**, GFA text: segments (S), links (L) and paths (P), with path names in PanSN form (sample#haplotype#contig). **b**, The same graph drawn: CHM13#0 and HG002#2 pass through node 2 (T), HG002#1 through node 3 (A). **c**, The bubble exported by vg deconstruct as one VCF record on the CHM13 reference path: position 5 is the first base after node 1, and HG002 is genotyped 1|0. Schematic." >}}
+
 ## 2. Intermediate: building and using graphs
 
-{{< figure src="images/guide/g2_build.png" caption="**Fig. 2.3 | Two pipelines for building a human pangenome graph from phased assemblies.** Minigraph-Cactus (top) anchors on a reference: minigraph builds an SV-level graph, Cactus adds base-level alignment, and the graph is filtered by allele frequency or haplotype-sampled for read mapping with Giraffe. PGGB (bottom) aligns all assemblies to each other (wfmash), induces the graph (seqwish) and normalises it (smoothxg), favouring no sequence. In PGGB, the mapping identity (-p) must match haplotype divergence and the segment length (-s) sets the smallest homology found. Schematic." >}}
+{{< figure src="images/guide/g2_build.png" caption="**Fig. 2.4 | Two pipelines for building a human pangenome graph from phased assemblies.** Minigraph-Cactus (top) anchors on a reference: minigraph builds an SV-level graph, Cactus adds base-level alignment, and the graph is filtered by allele frequency or haplotype-sampled for read mapping with Giraffe. PGGB (bottom) aligns all assemblies to each other (wfmash), induces the graph (seqwish) and normalises it (smoothxg), favouring no sequence. In PGGB, the mapping identity (-p) must match haplotype divergence and the segment length (-s) sets the smallest homology found. Schematic." >}}
 
 | Tool | Role | Notes |
 |---|---|---|
@@ -93,12 +129,37 @@ Reference bias matters most for allele-specific expression, binding QTLs and low
 
 ### 2.1 Calling variants against a pangenome
 
-{{< figure src="images/guide/g2_calling.png" caption="**Fig. 2.4 | Two routes from short reads to pangenome-based variant calls.** Top, reads are mapped to a haplotype-sampled graph with vg Giraffe, projected onto a linear reference (CHM13 or GRCh38) with vg surject, and called with a pangenome-aware DeepVariant model. Bottom, *k*-mer counts of the sample are used by PanGenie to genotype structural variants known from the panel haplotypes. The two call sets are merged into one set of SNVs, indels and SVs. Schematic." >}}
+{{< figure src="images/guide/g2_calling.png" caption="**Fig. 2.5 | Two routes from short reads to pangenome-based variant calls.** Top, reads are mapped to a haplotype-sampled graph with vg Giraffe, projected onto a linear reference (CHM13 or GRCh38) with vg surject, and called with a pangenome-aware DeepVariant model. Bottom, *k*-mer counts of the sample are used by PanGenie to genotype structural variants known from the panel haplotypes. The two call sets are merged into one set of SNVs, indels and SVs. Schematic." >}}
 
 1. Map short reads with Giraffe to a haplotype-sampled graph.
 2. Project alignments onto a linear coordinate system (`vg surject`) for tools that need BAM.
 3. Call small variants with DeepVariant. A pangenome-aware DeepVariant that sees the panel haplotypes as extra pileup rows reduces errors further ([Asri et al. 2025](https://doi.org/10.1101/2025.06.05.657102), *preprint*).
 4. Genotype SVs from the panel with PanGenie or `vg call`, and merge.
+
+### 2.2 Reporting a bubble as VCF (`vg deconstruct`)
+
+Downstream tools (annotation, GWAS software, bcftools) expect VCF, so a graph is usually exported by `vg deconstruct`. The tool finds **snarls** (bubbles with a defined entry and exit node), then, for each snarl, lists the distinct **allele traversals** taken by the haplotype paths. The traversal followed by the reference path is allele 0; the others are ALT alleles, and each haplotype's genotype is the index of the traversal it takes.
+
+> **Worked example: the three-haplotype graph as VCF** (reference path = H1, positions 1-based).
+>
+> | CHROM | POS | REF | ALT | H1 | H2 | H3 | Derivation |
+> |---|---|---|---|---|---|---|---|
+> | H1 | 4 | T | A | 0 | 1 | 0 | Snarl 1→{2\|3}→4: allele 0 is node 2 (`T`), allele 1 is node 3 (`A`). Node 2 starts at 0-based offset 3, so POS = 4. |
+> | H1 | 6 | G | GCC | 0 | 0 | 1 | Snarl 4→{direct\|5}→6: the reference traversal is empty. VCF cannot write an empty REF, so the last base of node 4 (`G`, 1-based position 6) is added as an anchor on both alleles. |
+>
+> The allele frequency over the three haplotypes is 1/3 for each record. Real output also carries an `AT` field (the node walk of each allele) so that the VCF record can be traced back to the graph.
+
+**Nested (complex) bubbles.** Real human graphs contain bubbles inside bubbles: an insertion carried by some haplotypes can itself contain an SNP or a smaller indel. `vg deconstruct` reports every level, tagging each record with `LV` (nesting level, 0 for a top-level snarl on the reference path) and `PS` (the identifier of the parent snarl).
+
+> **Worked example: an SNP nested inside an insertion.** Four haplotypes. H1 and H4 skip the insertion (path 1→9). H2 takes the insertion with a `G` at one position (1→2→3→5→9), and H3 takes it with a `T` (1→2→4→5→9).
+> - Top-level record (LV=0): REF is the anchor base, ALT1 = anchor + insertion(G), ALT2 = anchor + insertion(T). Genotypes: H1 0, H2 1, H3 2, H4 0. This is a *multiallelic* insertion whose two ALT alleles differ by one base.
+> - Nested record (LV=1, PS = the top-level record): alleles G and T, with genotypes H1 `.`, H2 0 or 1, H3 the other allele, H4 `.`. The missing genotype is correct: H1 and H4 never enter the inner bubble. The inner site has no reference coordinate, so it is reported at the position of its enclosing record.
+
+Practical rules:
+
+- For comparison with a linear call set, keep top-level records only (for example with vcfbub, filtering on `LV=0` and a maximum allele length) and then split multiallelic records (`bcftools norm -m -any`). Keep all levels when you want to study haplotype structure inside an SV.
+- Allele frequencies in the VCF are over the *panel*, not the population, and a frequency-filtered graph (section 2) changes which alleles exist at all.
+- A genotype of `.` at a nested site means "did not traverse", not "unknown"; analysis tools that treat `.` as missing will reduce the apparent sample size at nested sites.
 
 ## 3. Advanced
 
@@ -125,12 +186,96 @@ A graph has no single coordinate system. Most pipelines keep a reference path (C
 
 GRCh38 falsely duplicates parts of chromosome 21 that contain medically relevant genes such as *CBS* and *KCNE1*; reads split between the two copies, mapping quality drops to zero and variants are missed. Re-analysing the 1000 Genomes samples on CHM13 removed many false-positive variants ([Aganezov et al. 2022](https://doi.org/10.1126/science.abl3533)). [Cherchi et al. 2026](https://doi.org/10.1016/j.isci.2026.117283) report lower mapping bias and better alignment around disease-associated variants on CHM13. A practical compromise for clinical pipelines is to call on CHM13 or a graph and lift results to GRCh38 for annotation (see [liftover](../liftover-kmers/)).
 
+### 3.5 HPRC Release 2 in detail
+
+The HPRC announced the second data release on 12 May 2025 and describes it as **232 individuals** ([humanpangenome.org release 2 page](https://humanpangenome.org/hprc-data-release-2/), checked December 2026). The accompanying paper is a preprint ([Lucas et al. 2026](https://doi.org/10.64898/2026.07.21.739710), *preprint*), whose abstract says that:
+
+- Samples were chosen by an algorithm that prioritises coverage of common variation: the **460 haplotypes** it contributes together capture over 99% of the common variation observed in the All of Us v8 cohort. (232 individuals × 2 = 464; the small difference from 460 comes from how the sources count haplotypes, so use the paper's tables, not mental arithmetic, when you need an exact figure.)
+- The release is about a fivefold expansion over Release 1 (47 individuals), with thousands of T2T chromosomes, and roughly half as many structurally unreliable regions and base errors per haplotype as Release 1.
+- It adds whole-genome multiple alignments, gene annotation, local-ancestry estimates along every genome, and "formal pangenome coordinate systems" for variants that have no position on a linear reference. The authors report more than one hundred thousand variants per individual genome that are not succinctly described relative to existing references.
+
+Practical consequence: when a paper says "HPRC graph", check whether it means Release 1 (47 samples) or Release 2, because sample ancestry coverage and the number of rare paths differ.
+
+### 3.6 Pantranscriptome and panepigenome directions
+
+A linear transcriptome annotation inherits the reference's gene models. HPRC2 reports the first *matched long-read pantranscriptome and panepigenome at this scale* ([Lucas et al. 2026](https://doi.org/10.64898/2026.07.21.739710), *preprint*): the same individuals have assemblies, full-length RNA isoform data and long-read base-modification calls (the Release 2 page notes that both HiFi and ONT data include 5-methylcytosine predictions, and that PacBio Kinnex RNA isoform data support the annotations). Two ideas follow.
+
+- **Pantranscriptome**: isoforms are aligned to the haplotype that produced them, so isoforms from haplotype-specific exons, inserted genes or paralogues are not forced onto the wrong reference copy.
+- **Panepigenome**: methylation is stored per haplotype, so allele-specific methylation can be tested in sequence that the reference lacks, and CpG sites created or destroyed by a variant are not misread as methylation change.
+
+The open problem is a shared coordinate system: a QTL or differential-methylation call has to be reported against nodes or stable coordinates, and no mainstream QTL software yet works on graph coordinates natively.
+
+### 3.7 Clinical use of graphs and remaining tooling gaps
+
+The clinical case for graphs rests on **difficult, medically relevant genes**: those in segmental duplications, with paralogues or with complex structural haplotypes (for example *SMN1/SMN2*, *KIR*, *HLA*, *CYP2D6* and *GBA1*). [Wagner et al. 2022](https://doi.org/10.1038/s41587-021-01158-1) curated variation benchmarks for challenging medically relevant autosomal genes, extending benchmarking to loci that genome-wide truth sets handle poorly. A Japanese graph of 20 near-complete haplotypes reconstructed complete haplotypes in 91.2% of 30 segmentally duplicated complex regions, against 46.8% and 52.8% in two earlier graphs, and recovered minor *KIR* and *SMN* haplotypes absent from those graphs ([Suzuki et al. 2026](https://doi.org/10.1038/s41467-026-73461-x)).
+
+Gaps that still block routine clinical use:
+
+1. **Annotation**: ClinVar, gnomAD, dbSNP and ACMG-style classifiers are keyed to linear coordinates; an allele with no reference position cannot be looked up (section 3.2).
+2. **Reporting**: HGVS nomenclature has no accepted way to name a variant relative to a graph node.
+3. **Validation**: clinical laboratories need truth sets and accredited workflows; graph benchmarking is still method-comparison work ([Li et al. 2023](https://doi.org/10.1186/s13059-023-03098-2) compare ways of constructing and representing human graphs).
+4. **Cost and speed**: haplotype sampling ([Sirén et al. 2024](https://doi.org/10.1038/s41592-024-02407-2)) builds a personalised graph per sample, which adds a step to every pipeline.
+5. **Population coverage**: a graph carries the haplotypes it was built from; ancestries with few assemblies get less benefit (next section).
+
+### 3.8 Population pangenomes in Asia
+
+Only items that could be verified against their publications are listed.
+
+| Resource | What it is | Key reported facts |
+|---|---|---|
+| Chinese Pangenome Consortium, phase 1 ([Gao et al. 2023](https://doi.org/10.1038/s41586-023-06173-7)) | 116 phased assemblies from 58 core samples of 36 minority ethnic groups | Average N50 above 35.63 Mb; the assemblies add 189 Mb of euchromatic polymorphic sequence and 1,367 protein-coding gene duplications to GRCh38; 15.9 million small variants and 78,072 SVs, of which 5.9 million and 34,223 were not in an earlier pangenome reference |
+| JaSaPaGe ([Kulmanov et al. 2025](https://doi.org/10.1038/s41597-025-05652-y)) | Graph from phased diploid assemblies of 9 Saudi and 10 Japanese individuals | Found more variants in Japanese and Saudi samples with population-specific graphs; performance comparable to the HPRC graph |
+| Japanese 20-haplotype graph ([Suzuki et al. 2026](https://doi.org/10.1038/s41467-026-73461-x)) | 20 near-complete haplotypes from 10 Japanese males | Gapless-contig N50 above 100 Mb; resolves complex SD regions (see 3.7) |
+| Kinh Vietnamese assembly VHG1.2 ([Le et al. 2025](https://doi.org/10.3390/genes16050536)) | De novo assembly from PacBio long reads and Bionano optical maps, polished with Kinh short reads | 3.22 Gbp, QV 48, BUSCO 92%, 295 super-scaffolds, super-scaffold N50 50 kbp; many variants differ when called against VHG1.2 rather than hg38 |
+| VN1K ([Tran et al. 2026](https://doi.org/10.1038/s41467-026-75375-0)) | 1,011 unrelated Vietnamese individuals; pangenome-graph-based variant detection, imputation panel | About 42 million variants, 7 million indels, 90 thousand SVs |
+
+Note the difference in kind: VHG1.2 is a single, scaffold-level, hybrid assembly (not T2T and not phased), whereas the Chinese, Japanese and Saudi resources are haplotype-resolved assemblies that feed a graph. A Vietnamese T2T-level, phased, multi-sample graph had not been published as of December 2026, as far as could be verified.
+
+### 3.9 Analysis models
+
+| Model | Key assumption | Used for | Tools | Limits |
+|---|---|---|---|---|
+| Minimizer seeding + chaining | True alignments contain a collinear chain of shared minimizers along one graph path | Read mapping to graphs; SV-level graph construction | vg Giraffe, minigraph, GraphAligner ([Rautiainen and Marschall 2020](https://doi.org/10.1186/s13059-020-02157-2)) | Repeats produce many spurious seeds; chaining scores seeds, not base-level fit; seeds shorter than a variant are lost |
+| Partial-order alignment (sequence-to-graph DP) | An alignment is a path through a directed acyclic graph with additive scores ([Lee et al. 2002](https://doi.org/10.1093/bioinformatics/18.3.452)) | Base-level alignment inside a seeded region; consensus and graph polishing | vg (gapless/banded extension), GraphAligner, abPOA-style tools | Cost grows with read length × graph size; cycles (tandem repeats, inversions) need special handling |
+| Li–Stephens haplotype copying | A new haplotype is a mosaic of panel haplotypes, switching with probability $\rho$ and mismatching with probability $\epsilon$ ([Li and Stephens 2003](https://doi.org/10.1093/genetics/165.4.2213)) | Phasing, imputation, haplotype-aware genotyping | Beagle, minimac4, PanGenie (HMM over panel haplotypes) | Needs a representative panel; cost scales with panel size; rare haplotypes are under-represented |
+| k-mer count likelihood | Counts of k-mers unique to an allele are Poisson-like around a mean set by copy number and sequencing depth | Alignment-free genotyping of SNVs, indels and SVs known from the panel | PanGenie ([Ebler et al. 2022](https://doi.org/10.1038/s41588-022-01043-w)) | Only genotypes variants already in the panel; fails where no allele-specific k-mer is unique |
+| Pileup-based genotype likelihood / neural caller | Read evidence at a site, after projection, is informative about the genotype | Small-variant calling after mapping to a graph | `vg call`, DeepVariant (pangenome-aware, *preprint*) | Projection to a linear reference discards graph context unless the caller is told about it |
+
+**Which to choose.** For short-read cohorts of thousands of samples, use Giraffe with haplotype sampling for SNVs and indels, and add PanGenie for SVs known from the panel: both are fast and need no new assemblies. For long reads or assemblies, use seed-chain-extend graph aligners (GraphAligner, minigraph) because alignment cost dominates. Reach for a Li–Stephens-type model whenever the question is *which panel haplotype is this sample closest to* (imputation, haplotype sampling, local ancestry), and reach for k-mer likelihoods when mapping ambiguity is the problem (segmental duplications).
+
+> **Worked example: k-mer genotype likelihood.** A biallelic SV has an ALT-specific unique k-mer and a REF-specific unique k-mer. Sample depth gives about 15 copies per allele copy (30× diploid), and a background error mean of 0.5 is assumed for an absent allele. Observed counts: ALT-specific 14, REF-specific 17. Model counts as Poisson, $P(x\mid\lambda)=e^{-\lambda}\lambda^x/x!$.
+> - 0/0: expected (ALT, REF) = (0.5, 30): $P(14\mid 0.5)\,P(17\mid 30)=4.25\times10^{-16}\times3.40\times10^{-3}=1.44\times10^{-18}$.
+> - 0/1: expected (15, 15): $0.1024\times0.0847=8.68\times10^{-3}$.
+> - 1/1: expected (30, 0.5): $5.13\times10^{-4}\times1.30\times10^{-20}=6.68\times10^{-24}$.
+>
+> With a uniform prior the posterior probability of 0/1 is essentially 1 (the other two are of order $10^{-16}$ and $10^{-22}$). A weak signal changes this: for counts (4, 24) the likelihoods are 6.73×10⁻⁵ (0/0), 5.36×10⁻⁶ (0/1) and 1.84×10⁻⁴⁰ (1/1), so the posterior is 0.926 for 0/0 and 0.074 for 0/1: four ALT k-mers are better explained by errors than by a het allele at 30×. PanGenie's real model also uses local coverage and the panel haplotype HMM, so this is the core idea, not the full tool.
+
+> **Worked example: one Li–Stephens forward pass.** Four panel haplotypes over three sites: P1 = 0 0 0, P2 = 0 1 1, P3 = 1 1 0, P4 = 1 0 1. The target is 0 1 1. Use mismatch $\epsilon = 0.01$ and switch probability $\rho = 0.1$ per step; each haplotype starts with prior 1/4. Forward value: $\alpha_{t+1}(k) = \big[(1-\rho)\,\alpha_t(k) + (\rho/4)\sum_j \alpha_t(j)\big]\,e_k$, where $e_k = 1-\epsilon$ for a match and $\epsilon$ for a mismatch.
+> - Site 1 (target 0): $\alpha = 0.25\times0.99 = 0.2475$ for P1 and P2; $0.25\times0.01 = 0.0025$ for P3 and P4. Sum 0.5.
+> - Site 2 (target 1): P2 gives $(0.9\times0.2475+0.025\times0.5)\times0.99=0.2329$; P1 gives $(0.9\times0.2475+0.0125)\times0.01=0.0024$; P3 gives $(0.9\times0.0025+0.0125)\times0.99=0.0146$; P4 gives $(0.9\times0.0025+0.0125)\times0.01=1.5\times10^{-4}$.
+> - Site 3 (target 1) leaves P2 at 0.2137, P4 at 0.0063, P3 at 1.9×10⁻⁴ and P1 at 8.4×10⁻⁵. Normalising, the posterior that the target currently copies P2 is 0.970, P4 0.029. P2 is the only panel haplotype that matches at all three sites, so it dominates; P4 gets weight because one switch there explains the last site.
+
 ## 4. Future directions (2024–2026)
 
 - HPRC Release 3 and more ancestry-specific graphs, including Southeast Asian haplotypes.
 - Pangenome-native coordinates and gene annotation, so that results need not be projected onto one linear sequence.
 - Association testing on graph-derived variants, including SVs and tandem repeats.
 - Pangenome-aware callers becoming the default in production pipelines.
+
+### 4.1 Research directions
+
+- **Graph-native coordinates and annotation**: HPRC2 proposes formal coordinate systems for off-reference variation ([Lucas et al. 2026](https://doi.org/10.64898/2026.07.21.739710), *preprint*). The open question is whether ClinVar, gnomAD and HGVS adopt them or keep projecting onto GRCh38/CHM13.
+- **Association on graph variants**: GWAS and QTL pipelines that accept multiallelic SVs and nested bubbles without flattening them, and handle LD between a nested allele and flanking SNPs.
+- **Pantranscriptome and panepigenome QTLs**: isoform- and methylation-QTL mapping per haplotype (section 3.6).
+- **Better small-variant callers on graphs**, and long-read modes of Giraffe, so that the same graph serves short- and long-read cohorts.
+- **Diverse, ancestry-matched graphs**: Southeast Asian assemblies are the clearest gap; Vietnam currently has a scaffold-level Kinh assembly (VHG1.2) and a graph-aware short-read resource (VN1K), but no phased T2T-level graph.
+
+### 4.2 Applications
+
+- **Clinical genomics of difficult genes**: lower false positives in falsely duplicated regions ([Aganezov et al. 2022](https://doi.org/10.1126/science.abl3533)), and complete haplotypes at *KIR*, *SMN* and similar loci ([Suzuki et al. 2026](https://doi.org/10.1038/s41467-026-73461-x)). A pragmatic route today is to call on a graph or CHM13 and report on GRCh38 (see [liftover](../liftover-kmers/)).
+- **Population reference building**: population-specific graphs recover more variants in the population they represent (Japanese and Saudi graphs, [Kulmanov et al. 2025](https://doi.org/10.1038/s41597-025-05652-y); VN1K, [Tran et al. 2026](https://doi.org/10.1038/s41467-026-75375-0)).
+- **Pharmacogenomics and immunogenetics**: haplotype-resolved *CYP2D6*, *HLA* and *KIR* calling where short-read callers fail because of paralogues.
+- **Imputation panels with SVs**: graph genotyping of SVs in a reference cohort, then imputation into array cohorts (section 5).
 
 ## 5. Bridge to statistical genetics
 
@@ -160,4 +305,22 @@ It contains every rare allele in the panel, so a read can match a rare path by c
 <summary>4. You build a PGGB graph with -p 98 from assemblies that differ by up to 4% in some regions. What happens there?</summary>
 
 wfmash does not report the homology, the haplotypes are not aligned in those regions, and they appear as separate parallel paths instead of bubbles. Lower `-p` below the maximum divergence.
+</details>
+
+<details>
+<summary>5. Split the PanSN name `HG002#2#chr1` and say what each field means. What goes wrong if a graph is built from contigs named `chr1` only?</summary>
+
+Sample `HG002`, haplotype `2` (the second haplotype of a phased diploid assembly), contig `chr1`. With bare `chr1` names, two haplotypes of one sample (and different samples) share a contig name; tools that subset by sample or haplotype (odgi, vg, PGGB's partitioning) cannot tell them apart, and paths are collapsed or rejected.
+</details>
+
+<details>
+<summary>6. A haplotype H4 = ACGTCA is added to the three-haplotype graph (reference path H1 = ACGTTGCA). Write its walk and the left-normalised VCF record against H1.</summary>
+
+H4 skips node 4 (`TG`): walk 1→2→6 spells ACG·T·CA = `ACGTCA`. Against H1 the deleted sequence is `TG`. VCF needs an anchor base: POS 4, REF `TTG`, ALT `T` (anchor `T` is the base at 1-based position 4; `TG` at positions 5–6 is deleted).
+</details>
+
+<details>
+<summary>7. At 30× diploid depth a unique ALT k-mer is seen 4 times and the unique REF k-mer 24 times. Using the Poisson model in section 3.9 (error mean 0.5), which genotype is most likely, and what would you do next?</summary>
+
+Likelihoods: 0/0 = 6.73×10⁻⁵, 0/1 = 5.36×10⁻⁶, 1/1 ≈ 1.8×10⁻⁴⁰; with a uniform prior P(0/0) = 0.926. Genotype 0/0. Because 4 is not zero, check whether the k-mer is genuinely unique (repeat copies or mapping errors inflate counts) and whether local coverage is lower than 30×; the real tool combines k-mers with the panel HMM and a prior from allele frequency.
 </details>
