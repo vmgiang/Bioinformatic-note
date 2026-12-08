@@ -41,7 +41,7 @@ A shift from 0.50 to 0.46 is small at one site, but it is systematic. It biases 
 | Tool | Role | Notes |
 |---|---|---|
 | minigraph ([Li et al. 2020](https://doi.org/10.1186/s13059-020-02168-z)) | Builds an SV-level graph by adding assemblies to a reference | Fast; small variants are not in the graph |
-| Minigraph-Cactus ([Hickey et al. 2024](https://doi.org/10.1038/s41587-023-01793-w)) | Reference-anchored base-level graph | The HPRC graph used for read mapping |
+| Minigraph-Cactus ([Hickey et al. 2023](https://doi.org/10.1038/s41587-023-01793-w)) | Reference-anchored base-level graph | The HPRC graph used for read mapping |
 | PGGB ([Garrison et al. 2024](https://doi.org/10.1038/s41592-024-02430-3)) | All-to-all alignment (wfmash) → graph induction (seqwish) → normalisation (smoothxg) | Reference-free; good for evolutionary and structural analysis |
 | vg toolkit ([Garrison et al. 2018](https://doi.org/10.1038/nbt.4227)) | Graph construction, mapping, variant calling | `vg deconstruct` writes graph bubbles as VCF |
 | vg Giraffe ([Sirén et al. 2021](https://doi.org/10.1126/science.abg8871)) | Fast short-read mapping to a haplotype-aware graph | A long-read mode appeared in 2025 *(preprint)* |

@@ -63,7 +63,7 @@ Nextflow pushes data through channels (dataflow); Snakemake works backwards from
 | System | Strengths | Status (December 2026) |
 |---|---|---|
 | Nextflow ([Di Tommaso et al. 2017](https://doi.org/10.1038/nbt.3820)) + nf-core ([Ewels et al. 2020](https://doi.org/10.1038/s41587-020-0439-x)) | Dataflow, portable executors, large curated pipeline collection, nf-test | Strict syntax parser on by default since Nextflow 26.04; nf-core/tools 4.x (from April 2026) lints for strict syntax and the template requires Nextflow ≥ 25.10.4 |
-| Snakemake ([Mölder et al. 2021](https://doi.org/10.12688/f1000research.29032.2)) | Python, file-based rules, executor plugins | Version 9 |
+| Snakemake ([Mölder et al. 2021](https://doi.org/10.12688/f1000research.29032.3)) | Python, file-based rules, executor plugins | Version 9 |
 | WDL (Cromwell, miniwdl) | Terra and AnVIL, GATK best-practice workflows, Dockstore | Active; used by HPRC and vg workflows |
 | CWL ([Crusoe et al. 2022](https://doi.org/10.1145/3486897)) | Vendor-neutral standard | Active |
 | Galaxy ([Galaxy Community 2024](https://doi.org/10.1093/nar/gkae410)) | Web interface, training material | Active |

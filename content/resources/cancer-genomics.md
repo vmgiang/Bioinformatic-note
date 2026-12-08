@@ -60,7 +60,7 @@ where $S$ holds the signatures (96 × k) and $E$ the exposures (k × tumours). S
 
 ### 3.1 Calling across technologies
 
-DeepSomatic ([Park et al. 2024](https://doi.org/10.1101/2024.08.16.608331), *preprint at the time of checking*) extends DeepVariant to tumour–normal and tumour-only calling on Illumina, PacBio and ONT data, including FFPE. Rankings of somatic callers depend on purity, depth and region; benchmark on a truth set close to your samples. Calling on CHM13 reduces false-positive somatic SVs in regions that GRCh38 represents badly.
+DeepSomatic ([Park et al. 2025](https://doi.org/10.1038/s41587-025-02839-x)) extends DeepVariant to tumour–normal and tumour-only calling on Illumina, PacBio and ONT data, including FFPE. Rankings of somatic callers depend on purity, depth and region; benchmark on a truth set close to your samples. Calling on CHM13 reduces false-positive somatic SVs in regions that GRCh38 represents badly.
 
 ### 3.2 Clonal evolution
 

@@ -30,7 +30,7 @@ Three donors, two conditions, 500 T cells per sample: 3,000 cells.
 |---|---|---|
 | Ambient RNA | SoupX, CellBender | — |
 | Doublets | scDblFinder | — |
-| Framework (R) | Seurat v5 ([Hao et al. 2024](https://doi.org/10.1038/s41587-023-01767-y)) | — |
+| Framework (R) | Seurat v5 ([Hao et al. 2023](https://doi.org/10.1038/s41587-023-01767-y)) | — |
 | Framework (Python) | Scanpy ([Wolf et al. 2018](https://doi.org/10.1186/s13059-017-1382-0)) | — |
 | Probabilistic models | scvi-tools ([Gayoso et al. 2022](https://doi.org/10.1038/s41587-021-01206-w)) | — |
 | Integration | scVI, scANVI, Scanorama for complex tasks; Harmony for simple ones | scIB ([Luecken et al. 2022](https://doi.org/10.1038/s41592-021-01336-8)) |

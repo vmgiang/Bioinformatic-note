@@ -222,7 +222,7 @@ Long reads change this:
 | Resource | Content |
 |---|---|
 | GenomeAsia 100K ([2019](https://doi.org/10.1038/s41586-019-1793-z)) | Pilot of 1,739 genomes across Asia |
-| SG10K ([Wu et al. 2019](https://doi.org/10.1016/j.cell.2019.11.017)) | Singapore Chinese, Malay and Indian genomes |
+| SG10K ([Wu et al. 2019](https://doi.org/10.1016/j.cell.2019.09.019)) | Singapore Chinese, Malay and Indian genomes |
 | Vietnamese Genetic Variation Database ([Le et al. 2019](https://doi.org/10.1002/humu.23835)) | Early Kinh Vietnamese WGS/WES |
 | Southeast Asian panel ([Cengnata et al. 2024](https://doi.org/10.1038/s41525-024-00435-7)) | Native Southeast Asian imputation panel |
 | **VN1K** ([Tran et al. 2026](https://doi.org/10.1038/s41467-026-75375-0)) | 1,011 Kinh Vietnamese genomes with a pangenome graph, multi-omics and phenotypes |

@@ -59,7 +59,7 @@ scATAC data are extremely sparse: a cell may have a few thousand fragments over 
 | Signac | Seurat integration, multiome | [Stuart et al. 2021](https://doi.org/10.1038/s41592-021-01282-5) |
 | SnapATAC2 | Fast spectral embedding, Python, scales to millions of cells | [Zhang et al. 2024](https://doi.org/10.1038/s41592-023-02139-9) |
 
-Benchmarks: [Luo et al. 2024](https://doi.org/10.1186/s13059-024-03356-x) found SnapATAC/SnapATAC2 best at separating complex cell-type structure; LSI-based pipelines showed a library-size bias; SnapATAC2 was fastest and ArchR used least memory. [De Rop et al. 2024](https://doi.org/10.1038/s41587-023-01881-x) compared eight scATAC protocols across 47 experiments on the same sample, and showed that data quality differs more by protocol than by analysis method.
+Benchmarks: [Luo et al. 2024](https://doi.org/10.1186/s13059-024-03356-x) found SnapATAC/SnapATAC2 best at separating complex cell-type structure; LSI-based pipelines showed a library-size bias; SnapATAC2 was fastest and ArchR used least memory. [De Rop et al. 2023](https://doi.org/10.1038/s41587-023-01881-x) compared eight scATAC protocols across 47 experiments on the same sample, and showed that data quality differs more by protocol than by analysis method.
 
 ### 3.2 Motifs and sequence models
 
