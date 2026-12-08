@@ -10,4 +10,3 @@ hugo server     # preview at http://localhost:1313/
 - Images: `assets/images/<section>/`, inserted with the `figure` shortcode.
 - Math: `$...$` inline, `$$...$$` display; rendered at build time.
 
-See `content/how-to-write.md` for details.

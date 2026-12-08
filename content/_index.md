@@ -15,4 +15,4 @@ Notes on bioinformatics, genomics and machine learning, written as a book: each 
 
 ## About this site
 
-Written by [Vu Minh Giang](about/), a bioinformatics scientist working on population-scale human genomics. New sections are added as they are written; the [guide](how-to-write/) explains how pages are organised.
+Written by [Vu Minh Giang](about/), a bioinformatics scientist working on population-scale human genomics. New sections are added as they are written.
