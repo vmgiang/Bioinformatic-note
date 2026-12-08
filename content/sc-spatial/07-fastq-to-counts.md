@@ -57,6 +57,23 @@ A hard threshold at the "knee" misses small, RNA-poor cells (resting lymphocytes
 
 Two consequences follow. Because the minimum p-value is $1/(\text{iterations} + 1)$, the number of iterations must be large enough for BH to reject at the chosen FDR when thousands of barcodes are tested; EmptyDrops reports a `Limited` flag when the limit is binding. And the test finds barcodes whose composition differs from ambient, so it cannot rescue a cell whose type resembles the dominant ambient signal (for example a red blood cell in a haemoglobin-rich suspension) or a barcode that contains only debris of a dominant cell type. CellBender (Section 7.3) takes the opposite route and learns the ambient profile and the cell probability jointly.
 
+**EmptyDrops in practice (R, DropletUtils; not executed here).** The test needs the raw matrix, which for a typical run holds millions of barcodes of which most have no UMI; dropping the empty columns first keeps memory low without changing the test, because a barcode with zero UMIs adds nothing to the ambient profile and is never tested.
+
+```r
+library(DropletUtils)                       # Bioconductor
+sce <- read10xCounts("pbmc_1k_v3_raw_feature_bc_matrix.h5", col.names = TRUE)
+sce <- sce[, Matrix::colSums(counts(sce)) > 0]        # 6.8 million barcodes -> about 235,000
+
+set.seed(100)
+e.out <- emptyDrops(counts(sce), lower = 100, niters = 10000)   # Monte Carlo p-values, BH FDR
+is.cell <- which(e.out$FDR <= 0.001)                  # NA (not tested) rows drop out here
+table(Limited = e.out$Limited[is.cell])               # TRUE means niters caps the p-value
+br <- barcodeRanks(counts(sce))                       # knee and inflection for the knee plot
+c(knee = br$knee, inflection = br$inflection, cells = length(is.cell))
+```
+
+On this dataset a plain count of barcodes with at least 500 UMIs already gives 1,241 (and 1,174 with at least 1,000), against the 1,222 cells in Cell Ranger's filtered matrix (Section 7.10); EmptyDrops can additionally rescue barcodes with fewer UMIs whose profile differs from ambient, so compare its count with both numbers and check the `Limited` column.
+
 ## 7.3 Ambient RNA
 
 Cells that break during sample preparation release RNA into the suspension; this free RNA enters every droplet, including those with cells. As a result, every cell carries a few transcripts of the genes most highly expressed in the sample (haemoglobin in samples with red cells, pancreatic enzyme genes, markers of the dominant type). Untreated, these genes appear as false markers in cell types that do not express them.
@@ -75,6 +92,19 @@ Three tools are common: **SoupX** (simple; needs a rough clustering), **DecontX*
 
 Decision rule: with a run of at least a few thousand cells, a GPU and no reliable marker set, CellBender; for a quick, transparent correction with a known marker such as *HBB*, SoupX; when only a filtered matrix is available, DecontX. When the estimated contamination is only a few percent, correction changes little and can remove true low-level expression; compare marker analyses before and after correction to see the effect. Do not apply two correction tools in sequence.
 
+**SoupX on a Cell Ranger output (R; not executed here).** SoupX needs the raw and the filtered matrix side by side and, ideally, the clustering that Cell Ranger writes. `load10X` reads all three from the `outs` directory.
+
+```r
+library(SoupX)
+sc <- load10X("pbmc1k/outs")      # raw_feature_bc_matrix/, filtered_feature_bc_matrix/, analysis/clustering/
+sc <- autoEstCont(sc)             # estimates the contamination fraction rho from marker genes
+head(sc$metaData)                 # rho per cell
+out <- adjustCounts(sc)           # sparse matrix of corrected counts, same shape as the filtered matrix
+sum(out) / sum(sc$toc)            # fraction of UMIs kept (1 - mean contamination)
+```
+
+If `autoEstCont` warns that too few clusters or marker genes were found, set the fraction by hand with `setContaminationFraction(sc, 0.05)` and report the value.
+
 ## 7.4 Doublets
 
 Section [2.3]({{< relref "/sc-spatial/02-single-cell-technology.md#23-platform-families" >}}) showed that the doublet rate is about $\lambda / 2$. Doublet detectors share one trick: create **artificial doublets** by summing the counts of randomly chosen pairs of cells, embed real cells and artificial doublets in the same PCA space, and score each real cell by the fraction of artificial doublets among its nearest neighbours. **Scrublet** ([Wolock et al. 2019](https://doi.org/10.1016/j.cels.2018.11.005)), **DoubletFinder** ([McGinnis et al. 2019](https://doi.org/10.1016/j.cels.2019.03.003)) and **scDblFinder** ([Germain et al. 2021](https://doi.org/10.12688/f1000research.73600.2)) differ in the details of the classifier. Two limitations: homotypic doublets are nearly invisible to this approach, and the score threshold depends on the expected doublet rate supplied by the user. When the experiment is multiplexed by hashtags or genotypes, between-sample doublets are identified directly and make a good benchmark for the tools.
@@ -86,6 +116,19 @@ Section [2.3]({{< relref "/sc-spatial/02-single-cell-technology.md#23-platform-f
 > A run recovers 10,000 barcodes. At 0.8% per 1,000 cells the expected doublet rate is $10 \times 0.8\% = 8\%$, i.e. 800 doublets and 9,200 singlets. Three cell types have proportions 0.6, 0.3 and 0.1. A doublet is homotypic if both cells are of the same type: probability $0.6^2 + 0.3^2 + 0.1^2 = 0.46$. So about $800 \times 0.46 = 368$ doublets are homotypic and nearly invisible to artificial-doublet methods, and $800 \times 0.54 = 432$ heterotypic doublets are detectable in principle. After removing every detected doublet, up to 368 remain; they inflate UMIs and genes by about twofold and are partly caught by the QC thresholds of Section 7.5. A rarer type makes the problem milder, because homotypic pairs are less likely.
 
 **Demultiplexing with genotypes or hashtags.** When several donors are pooled in one run, each cell can be assigned to a donor from the SNPs in its reads: **demuxlet** uses known donor genotypes ([Kang et al. 2017](https://doi.org/10.1038/nbt.4042)), while **Vireo** ([Huang et al. 2019](https://doi.org/10.1186/s13059-019-1865-2)) and **souporcell** ([Heaton et al. 2020](https://doi.org/10.1038/s41592-020-0820-1)) work without reference genotypes. A cell with alleles from two donors is a heterotypic-by-donor doublet, which makes the donor-based doublet calls a ground truth for the artificial-doublet tools. Doublets of two cells from the same donor remain invisible; the fraction visible is roughly $1 - 1/D$ for $D$ equal donors, so pooling more donors makes genotype-based detection more complete. **Cell hashing** ([Stoeckius et al. 2018](https://doi.org/10.1186/s13059-018-1603-1)) achieves the same with antibody-barcoded sample tags. For a population-genomics group, the genotype route is attractive because pooled donors already carry known genotypes and the demultiplexed labels also serve as sample IDs for pseudobulk analyses and eQTL mapping. It needs reads aligned to the genome (BAM), which favours Cell Ranger or STARsolo for such runs.
+
+**scDblFinder (R; not executed here).** The artificial-doublet score of Section 7.4 is one call on a `SingleCellExperiment`; clusters are found internally, and for several samples the `samples` argument keeps the artificial doublets within each sample.
+
+```r
+library(scDblFinder); library(DropletUtils)
+sce <- read10xCounts("pbmc_1k_v3_filtered_feature_bc_matrix.h5", col.names = TRUE)
+set.seed(1)
+sce <- scDblFinder(sce)                       # adds scDblFinder.score and scDblFinder.class
+table(sce$scDblFinder.class)                  # singlet / doublet
+# for a pooled run: scDblFinder(sce, samples = "sample_id")
+```
+
+The Python counterpart used in Section 7.5 is `sc.pp.scrublet`. On the same 1,222 PBMCs it flags 14 barcodes (1.1%); the planning figure of Section 7.4, 0.8% per 1,000 recovered cells, gives about 1% for this run, so the two are consistent. Treat both as rough: neither can see doublets of two cells of the same type.
 
 ## 7.5 Per-cell QC
 
@@ -126,7 +169,9 @@ def outlier(x, k=5):
 adata.obs["qc_fail"] = (outlier(adata.obs["log1p_total_counts"])
                         | outlier(adata.obs["log1p_n_genes_by_counts"])
                         | outlier(adata.obs["pct_counts_mt"], k=3))
-sc.pp.scrublet(adata, batch_key="sample")      # adds doublet_score, predicted_doublet
+sc.pp.scrublet(adata)                          # adds doublet_score, predicted_doublet
+# with several samples in one object, pass batch_key="<your batch column>" so that
+# the simulated doublets are built within each sample rather than across samples
 adata = adata[~adata.obs["qc_fail"] & ~adata.obs["predicted_doublet"]].copy()
 ```
 
@@ -189,3 +234,82 @@ Rate $= 12 \times 0.8\% = 9.6\%$, so $12{,}000 \times 0.096 = 1{,}152$ doublets.
 (a) Median 4.1; absolute deviations 0.9, 0.5, 0.2, 0, 0.3, 0.7, 0.9, sorted 0, 0.2, 0.3, 0.5, 0.7, 0.9, 0.9, so $\mathrm{MAD} = 0.5$ and the scaled MAD is $1.4826 \times 0.5 = 0.741$. (b) $4.1 + 3 \times 0.741 = 6.32\%$. (c) With eight values the median is 4.25; the absolute deviations are 1.05, 0.65, 0.35, 0.15, 0.15, 0.55, 0.75 and 14.75, and the MAD is 0.6 (scaled 0.890). The threshold is $4.25 + 3 \times 0.890 = 6.92\%$, so the cell at 19.0 is removed and the cell at 5.0 is kept. The outlier moved the threshold by only 0.6 percentage points, which is the point of using the median and MAD instead of the mean and standard deviation.
 
 </details>
+
+## 7.9 Public datasets for practising this chapter
+
+| Dataset | Accession | What it is | Size | Good for |
+|---|---|---|---|---|
+| 1k PBMCs, 3' v3 | 10x name `pbmc_1k_v3` | Healthy-donor PBMCs, Chromium 3' v3, 1,222 cells in the filtered matrix | FASTQ tar 5.5 GB; raw matrix 130 MB; filtered matrix 5.4 MB | The whole path from FASTQ to counts; EmptyDrops and SoupX need the raw matrix |
+| 10k PBMCs, 3' v3 | 10x name `pbmc_10k_v3` | Healthy-donor PBMCs, Chromium 3' v3, 11,769 cells in the filtered matrix | FASTQ tar 51.7 GB; raw matrix 176 MB; filtered matrix 37 MB | Doublets and ambient RNA at a size where they matter; skip the FASTQs on a laptop |
+| 5k PBMCs, 3' v3 | 10x name `5k_pbmc_v3` | Healthy-donor PBMCs, Chromium 3' v3 | FASTQ tar 29.3 GB | Benchmarking aligners at moderate depth |
+| Human reference | 10x name `refdata-gex-GRCh38-2020-A` (also `-2024-A`) | GRCh38 genome and GENCODE annotation, prebuilt for Cell Ranger | 11.4 GB (2020-A), 11.5 GB (2024-A) | Cell Ranger; the genome and GTF inside can be reused for STARsolo and simpleaf |
+
+All files are on `cf.10xgenomics.com/samples/cell-exp/3.0.0/<name>/` (`pbmc_1k_v3_fastqs.tar`, `..._raw_feature_bc_matrix.h5`, `..._filtered_feature_bc_matrix.h5`) and `cf.10xgenomics.com/supp/cell-exp/` for the references. The sizes were read from the server (December 2026). The Cell Ranger software itself is downloaded from the 10x website after accepting its licence, which is a step for the reader to do.
+
+## 7.10 Try it on real data
+
+**Dataset.** `pbmc_1k_v3`: about 1,000 PBMCs from a healthy donor, Chromium 3' v3, sequenced on two lanes. The FASTQ tar (5.5 GB) unpacks to `pbmc_1k_v3_fastqs/` with six files, `pbmc_1k_v3_S1_L00{1,2}_{I1,R1,R2}_001.fastq.gz`, so the sample name is `pbmc_1k_v3`. R1 holds the 16 bp barcode and 12 bp UMI, R2 the cDNA read.
+
+```bash
+mkdir -p pbmc1k && cd pbmc1k
+B=https://cf.10xgenomics.com/samples/cell-exp/3.0.0/pbmc_1k_v3
+wget $B/pbmc_1k_v3_fastqs.tar && tar -xf pbmc_1k_v3_fastqs.tar            # 5.5 GB
+wget $B/pbmc_1k_v3_raw_feature_bc_matrix.h5                              # 130 MB, for checks
+wget $B/pbmc_1k_v3_filtered_feature_bc_matrix.h5                         # 5.4 MB, 10x's own call
+wget https://cf.10xgenomics.com/supp/cell-exp/refdata-gex-GRCh38-2020-A.tar.gz && tar -xzf refdata-gex-GRCh38-2020-A.tar.gz
+```
+
+**Route 1: Cell Ranger (assumed v9.0; not executed here).** Plan for 8 cores and 32 GB; a 1k-cell run is typically a matter of tens of minutes to an hour, an estimate rather than a measurement.
+
+```bash
+cellranger count --id=pbmc1k_cr --transcriptome=refdata-gex-GRCh38-2020-A \
+    --fastqs=pbmc_1k_v3_fastqs --sample=pbmc_1k_v3 \
+    --create-bam=false --localcores=8 --localmem=32
+# outputs: pbmc1k_cr/outs/{filtered,raw}_feature_bc_matrix/, web_summary.html, metrics_summary.csv
+```
+
+**Route 2: STARsolo (STAR 2.7.x; not executed here).** Building the human index needs roughly 30 GB of memory. The barcode whitelist `3M-february-2018.txt` for 3' v3 ships with Cell Ranger and must be unzipped; pass both lanes comma-separated, cDNA read first.
+
+```bash
+G=refdata-gex-GRCh38-2020-A
+STAR --runMode genomeGenerate --runThreadN 8 --genomeDir star_idx \
+     --genomeFastaFiles $G/fasta/genome.fa --sjdbGTFfile $G/genes/genes.gtf --sjdbOverhang 90
+F=pbmc_1k_v3_fastqs/pbmc_1k_v3_S1
+STAR --runThreadN 8 --genomeDir star_idx --readFilesCommand zcat \
+     --readFilesIn ${F}_L001_R2_001.fastq.gz,${F}_L002_R2_001.fastq.gz \
+                   ${F}_L001_R1_001.fastq.gz,${F}_L002_R1_001.fastq.gz \
+     --soloType CB_UMI_Simple --soloCBwhitelist 3M-february-2018.txt --soloUMIlen 12 \
+     --soloFeatures Gene GeneFull --soloCellFilter EmptyDrops_CR --soloMultiMappers EM \
+     --outFileNamePrefix pbmc1k_star_
+# raw matrices in pbmc1k_star_Solo.out/{Gene,GeneFull}/raw/ (EmptyDrops_CR also writes filtered/)
+```
+
+**Route 3: simpleaf (alevin-fry; simpleaf and piscem assumed current; not executed here).** The index is built from the genome and GTF; `--rlen 91` is the cDNA read length of this run. Check `simpleaf index --help` for the flags of your version.
+
+```bash
+simpleaf index --output af_idx --fasta $G/fasta/genome.fa --gtf $G/genes/genes.gtf \
+               --rlen 91 --threads 8
+R1=${F}_L001_R1_001.fastq.gz,${F}_L002_R1_001.fastq.gz
+R2=${F}_L001_R2_001.fastq.gz,${F}_L002_R2_001.fastq.gz
+simpleaf quant --index af_idx/index --chemistry 10xv3 --resolution cr-like \
+               --expected-ori fw --unfiltered-pl --reads1 $R1 --reads2 $R2 \
+               --threads 8 --output af_quant --anndata-out
+```
+
+**Check the matrix (executed; Python 3.13, scanpy 1.13, h5py).** The two numbers below compare 10x's own call with a plain UMI count on the raw matrix, and need only the two `.h5` files; they ran in a few seconds on 2 cores.
+
+```python
+import h5py, numpy as np, scanpy as sc
+
+with h5py.File("pbmc_1k_v3_raw_feature_bc_matrix.h5") as f:      # CSC: one column per barcode
+    indptr, data = f["matrix/indptr"][:], f["matrix/data"][:]
+cs = np.concatenate([[0], np.cumsum(data, dtype=np.int64)])
+umi = cs[indptr[1:]] - cs[indptr[:-1]]                            # total UMIs per barcode
+print(len(umi), int((umi > 0).sum()), int((umi >= 500).sum()), np.sort(umi)[::-1][[0, 999, 1999]])
+
+adata = sc.read_10x_h5("pbmc_1k_v3_filtered_feature_bc_matrix.h5")
+sc.pp.calculate_qc_metrics(adata, inplace=True)
+print(adata.shape, adata.obs["total_counts"].median(), adata.obs["n_genes_by_counts"].median())
+```
+
+**What you should see.** `6794880 234600 1241 [56884 4336 26]`: 6.8 million barcodes in the raw matrix, 234,600 with at least one UMI, 1,241 with at least 500 UMIs, and a drop from 4,336 UMIs at rank 1,000 to 26 at rank 2,000, which is the knee of Fig. 19. The filtered matrix is `(1222, 33538)` with a median of 6,628 UMIs and 1,919 genes per cell. A fresh Cell Ranger run with a current version gives a similar but not identical cell count, because the cell-calling algorithm has changed since the 2019 release that produced these files; STARsolo with `EmptyDrops_CR` and simpleaf should give a comparable number; a large gap is a reason to inspect the knee plot and the cell-calling settings. The QC chain of Section 7.5 on this matrix flags 186 barcodes as MAD outliers and 14 as doublets, leaving 1,023 cells.

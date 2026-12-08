@@ -84,6 +84,24 @@ A comparison of seven HVG methods from six packages (on homogeneous populations 
 
 Practical points. (i) Use 2,000–3,000 genes as a starting value and check that known markers of the expected cell types are included; if rare-type markers are missing, add them to the list or raise the number, because a rare type contributes little variance. (ii) Remove from the HVG list genes that are technical or unwanted (mitochondrial, ribosomal, sex-chromosome genes, and in some designs cell-cycle genes) before PCA, not after. (iii) With batches, rank the genes by the number of batches in which they are selected, and use the genes selected in most batches.
 
+**Pearson-residual HVGs versus the binned-dispersion default (executed).** In Scanpy 1.13 the residual-based selection lives in `sc.experimental.pp`; it takes raw counts and no normalisation. The code compares its 2,000 genes with those of the `seurat` flavour on 1,222 PBMCs (`pbmc_1k_v3`, Section 8.12).
+
+```python
+import scanpy as sc
+
+adata = sc.read_10x_h5("pbmc_1k_v3_filtered_feature_bc_matrix.h5")
+adata.var_names_make_unique(); sc.pp.filter_genes(adata, min_cells=3)
+
+sc.experimental.pp.highly_variable_genes(adata, flavor="pearson_residuals", n_top_genes=2000)
+hv_residual = adata.var["highly_variable"].copy()          # selection on raw counts
+
+sc.pp.normalize_total(adata, target_sum=1e4); sc.pp.log1p(adata)
+sc.pp.highly_variable_genes(adata, n_top_genes=2000, flavor="seurat")   # overwrites the column
+print(int((hv_residual & adata.var["highly_variable"]).sum()), "of 2000 genes shared")  # 1137
+```
+
+Only 1,137 of 2,000 genes (57%) are shared, in line with the comparison literature cited above: two reasonable HVG methods disagree on almost half the list, and what matters is whether the markers of the expected cell types are on it. Check this before trusting either list, for example with `adata.var.loc[["CD3E", "MS4A1", "LYZ", "NKG7"], "highly_variable"]`.
+
 ## 8.4 PCA
 
 After HVG selection and centring each gene to mean 0 (and usually scaling to variance 1), we have a matrix $Z$ of size $n \times p$. PCA finds the orthogonal directions in gene space along which the data vary most, through the decomposition
@@ -117,6 +135,23 @@ Three ways to choose the number of PCs, from the cheapest to the most principled
 > A simulated matrix has $n = 5{,}000$ cells and $p = 2{,}000$ genes, standardised to variance 1. Four co-expression programmes (150 genes each, of decreasing strength) were added to Gaussian noise. The covariance eigenvalues of the first ten PCs are 58.06, 40.08, 26.18, 14.06, 2.53, 2.50, 2.48, 2.48, 2.47 and 2.46, which explain 2.90%, 2.00%, 1.31%, 0.70%, 0.13%, 0.12%, 0.12%, 0.12%, 0.12% and 0.12% of the total variance.
 >
 > The elbow is after PC 4. The Marchenko–Pastur edge is $\lambda_+ = (1 + \sqrt{2000/5000})^2 = (1.632)^2 = 2.66$. Four eigenvalues exceed it (58.06, 40.08, 26.18, 14.06) and PC 5 (2.53) does not. Twenty column-wise permutations give a 95th percentile of the top shuffled eigenvalue of 2.68, again 4 PCs. All three methods agree because the programmes are strong. In real data they usually do not agree, because programmes of weak signal (a rare cell type, a subtle state) lie close to the noise edge. Rule: use the statistical bound as a lower limit and keep more PCs (30–50), because an extra PC adds a little noise while a missing PC removes a population.
+
+**The random-matrix bound on a real matrix (executed).** The code z-scores the 2,000 HVGs, takes the eigenvalues of their correlation matrix from a singular-value decomposition and counts those above $\lambda_+ = (1 + \sqrt{p/n})^2$ (`pbmc_1k_v3`, Section 8.12).
+
+```python
+import numpy as np, scanpy as sc
+
+# adata: log-normalised, with adata.var["highly_variable"] set (see Section 8.12)
+Z = adata[:, adata.var["highly_variable"]].X.toarray()
+Z = (Z - Z.mean(0)) / Z.std(0).clip(min=1e-8)          # each gene to mean 0, variance 1
+n, p = Z.shape
+eig = np.linalg.svd(Z, compute_uv=False) ** 2 / (n - 1)   # eigenvalues of the correlation matrix
+edge = (1 + np.sqrt(p / n)) ** 2
+print(f"n={n}, p={p}, edge={edge:.2f}, PCs above the edge: {(eig > edge).sum()}")
+# n=1222, p=2000, edge=5.20, PCs above the edge: 58
+```
+
+Here $p > n$ ($p/n = 1.64$), the edge is 5.20 and 58 eigenvalues exceed it, more than the 50 PCs usually computed. The bound is therefore not a usable cut-off on this matrix: sparse counts violate the equal-variance, independent-noise assumption, and with only 1,222 cells every correlated program (cell type, library size, cell cycle) lifts eigenvalues over the edge. It is a lower limit in the sense of the rule above, not a number to adopt and Section 8.12 uses 30 PCs as a conventional starting value that should be checked against 20 and 40 on a real analysis.
 
 ## 8.5 The nearest-neighbour graph
 
@@ -169,6 +204,25 @@ Increasing $\gamma$ penalises large communities more and gives more, smaller clu
 > A cell has a mean distance of $a = 1.0$ to its own cluster and $b = 3.0$ to the nearest other cluster: $s = (3.0 - 1.0)/3.0 = 0.667$, a well-assigned cell. A cell with $a = 2.5$ and $b = 2.0$ has $s = (2.0 - 2.5)/2.5 = -0.2$ and is closer to the other cluster than to its own.
 >
 > For the two-triangle graph of the previous example, compare the split into two triangles and a single community at resolution $\gamma$. The split has $Q = 2\,[3/7 - \gamma/4]$ and the single community has $Q = 1 - \gamma$. The split wins when $6/7 - \gamma/2 > 1 - \gamma$, i.e. when $\gamma > 2/7 \approx 0.29$. At $\gamma = 0.2$ the triangles are merged ($Q = 0.80$ against 0.76); at $\gamma = 1$ they are separate ($0.357$ against 0). The threshold at which two groups of cells split is a property of the graph, which is why a clustering tree shows each split at its own resolution.
+
+**Choosing the resolution with a stability check (executed).** More resolution always gives more clusters, so the count is not a measure of quality. One cheap check is whether the partition survives a change of random seed: run Leiden three times at each resolution and compare the labels with the adjusted Rand index (ARI; 1 means identical partitions).
+
+```python
+from sklearn.metrics import adjusted_rand_score as ari
+
+# adata: PCA done; the graph below uses 30 PCs and 15 neighbours
+sc.pp.neighbors(adata, n_neighbors=15, n_pcs=30, random_state=0)
+for res in [0.2, 0.5, 1.0, 1.5]:
+    labs = []
+    for seed in range(3):
+        sc.tl.leiden(adata, resolution=res, flavor="igraph", n_iterations=2,
+                     directed=False, random_state=seed, key_added="tmp")
+        labs.append(adata.obs["tmp"].copy())
+    print(res, labs[0].nunique(), "clusters; ARI vs seed 1, 2:",
+          round(ari(labs[0], labs[1]), 2), round(ari(labs[0], labs[2]), 2))
+```
+
+On `pbmc_1k_v3` the output was: resolution 0.2 gives 8 clusters (ARI 0.88 and 0.95), 0.5 gives 12 (0.92, 0.76), 1.0 gives 15 (0.89, 0.86) and 1.5 gives 17 (0.93, 0.80). No resolution is perfectly stable (ARI below 0.9 at every setting for at least one seed pair), because Leiden is stochastic and 1,222 cells give a graph with many borderline nodes. Choose the resolution at which the clusters can be named by marker genes, report the seed, and treat a split that appears at 1.5 but has no marker support as noise (Exercise 8.3 applies the same logic).
 
 ## 8.7 2D maps: t-SNE and UMAP
 
@@ -262,3 +316,45 @@ $w = 8/(20 + 20 - 8) = 8/32 = 0.25$, above $1/15 = 0.067$, so the edge is kept. 
 Resolution 1.5 over-splits cluster 9: the two daughters have no marker support, and one is dominated by a donor, which suggests a donor or batch effect rather than a cell type. Resolution 0.8 is a better working choice for this branch. Checks: (i) a bootstrap or seed-resampling recovery of clusters 14 and 15 and of their parent; (ii) a donor-composition table for every cluster at the chosen resolution, with differential expression between the two daughters tested by a method that accounts for the clustering. A silhouette near 0 for 14 and 15 would confirm that they are not separated.
 
 </details>
+
+## 8.11 Public datasets for practising this chapter
+
+| Dataset | Accession | What it is | Size | Good for |
+|---|---|---|---|---|
+| 1k PBMCs, 3' v3 | 10x name `pbmc_1k_v3` | 1,222 cells (filtered), 33,538 features | filtered matrix 5.4 MB | A complete run in minutes on a laptop; all code of this chapter |
+| 10k PBMCs, 3' v3 | 10x name `pbmc_10k_v3` | 11,769 cells (filtered), 33,538 features | filtered matrix 37 MB | HVG, PCA and clustering where 1,000 cells are too few to see the effect of the choices; needs several GB of memory for the dense steps |
+| Xenium Human Ovary, tiny | 10x name `Xenium_V1_Human_Ovary_tiny` | 632 cells, 403 panel genes with coordinates | 27 MB | The same chain on imaging data (Section 5.14) |
+
+Files for the PBMC sets are on `cf.10xgenomics.com/samples/cell-exp/3.0.0/<name>/` as `<name>_filtered_feature_bc_matrix.h5`; sizes were read from the server (December 2026).
+
+## 8.12 Try it on real data
+
+**Dataset.** `pbmc_1k_v3` (Section 7.9): filtered matrix of 1,222 PBMCs by 33,538 features, a 5.4 MB file. The same code applies to `pbmc_10k_v3`; the 10k run was killed by the memory limit of the shared 8 GB machine used here, so only the 1k run was executed.
+
+```bash
+wget https://cf.10xgenomics.com/samples/cell-exp/3.0.0/pbmc_1k_v3/pbmc_1k_v3_filtered_feature_bc_matrix.h5
+pip install scanpy python-igraph        # scanpy 1.13, Python 3.13 assumed
+```
+
+```python
+import scanpy as sc
+
+adata = sc.read_10x_h5("pbmc_1k_v3_filtered_feature_bc_matrix.h5")
+adata.var_names_make_unique()
+sc.pp.filter_genes(adata, min_cells=3)
+adata.layers["counts"] = adata.X.copy()                      # raw counts kept for DE
+sc.pp.normalize_total(adata, target_sum=1e4)
+sc.pp.log1p(adata)
+sc.pp.highly_variable_genes(adata, n_top_genes=2000, flavor="seurat")
+sc.pp.pca(adata, n_comps=50, mask_var="highly_variable", random_state=0)
+sc.pp.neighbors(adata, n_neighbors=15, n_pcs=30, random_state=0)
+sc.tl.leiden(adata, resolution=0.5, flavor="igraph", n_iterations=2, directed=False, random_state=0)
+sc.tl.umap(adata, random_state=0)
+sc.tl.rank_genes_groups(adata, "leiden", method="wilcoxon")
+print(sc.get.rank_genes_groups_df(adata, group="0").head(3)[["names", "scores"]])
+sc.pl.umap(adata, color=["leiden", "CD3E", "MS4A1", "LYZ"])
+```
+
+**Runtime.** About 35 s of CPU time on this 1k matrix; wall time was 3.5 min on 2 heavily shared cores. If Numba reports "number of threads must be between 1 and 2" on a machine with fewer cores than it expects, set `sc.settings.n_jobs = 1`.
+
+**What you should see.** `adata.shape` is (1222, 33538) before `filter_genes`, 2,000 HVGs, a first PC that explains 21.7% of the variance of the HVG matrix (ratios of PC1 to PC5: 0.2165, 0.0838, 0.0404, 0.0375, 0.0179), and 12 Leiden clusters at resolution 0.5, the largest two with 353 and 308 cells. The top genes of cluster 0 are *S100A9*, *S100A8* and *VCAN* (Wilcoxon scores 26.3, 26.2, 25.9), the signature of CD14 monocytes; check on the UMAP that *LYZ* marks that cluster and *CD3E* does not (this plot was not rendered here). Cluster numbers and sizes can differ with the Scanpy and igraph versions. The three blocks of Sections 8.3, 8.4 and 8.6 give the HVG overlap (1,137), the Marchenko–Pastur count (58) and the seed-stability table for this same matrix.

@@ -31,6 +31,22 @@ A typical mammalian cell is about 10 µm across (lymphocytes are smaller, hepato
 >
 > Spots sit on a hexagonal lattice with centre spacing $d = 100$ µm. Each spot "owns" a hexagonal cell of area $\frac{\sqrt{3}}{2} d^2 = 0.866 \times 10{,}000 = 8{,}660$ µm². The spot itself is a circle of diameter 55 µm, area $\pi \times 27.5^2 \approx 2{,}376$ µm². Coverage is $2{,}376 / 8{,}660 \approx 27\%$, so about 73% of the tissue lies between spots and is not measured. Visium HD removes the gaps with a continuous grid of squares.
 
+**Code: check the lattice arithmetic on a real slide.** The block reads the spot table of a public Visium section (Section 3.10) and recomputes the area figures above; it ran in seconds with pandas 3.0.
+
+```python
+import numpy as np, pandas as pd
+
+pos = pd.read_csv("data/ln/spatial/tissue_positions_list.csv", header=None,
+                  names=["barcode", "in_tissue", "array_row", "array_col", "px_row", "px_col"])
+cell = np.sqrt(3) / 2 * 100**2                    # um^2 owned by one spot (100 um pitch)
+spot = np.pi * 27.5**2                            # um^2 inside one 55-um spot
+print(len(pos), int(pos.in_tissue.sum()))         # spots on the slide, spots under tissue
+print(round(len(pos) * cell / 1e6, 1), "mm^2 lattice;", round(spot / cell, 3), "fraction measured")
+```
+
+For the human lymph node section the output is `4992 4035`, then `43.2 mm^2 lattice; 0.274 fraction measured`. The lattice of 4,992 spots covers 43.2 mm², close to the 6.5 × 6.5 mm = 42.25 mm² capture area, and the measured fraction of 27.4% matches the 27% above. The 4,035 spots under tissue own 34.9 mm² of tissue footprint but measure only 9.6 mm² of it.
+
+
 > [!NOTE] Worked example: how many Visium HD squares make one cell?
 >
 > A 10 µm cell has a cross-section of $\pi \times 5^2 \approx 78.5$ µm². A 2 µm square has an area of 4 µm², so the cell covers about $78.5 / 4 \approx 20$ squares. An 8 µm bin has an area of 64 µm², roughly one cell, but the grid is not aligned to cells: a bin usually contains parts of two or three neighbouring cells. The 8 µm bin is therefore a convenient unit for a first look; cell-level data require grouping the 2 µm squares by cell boundaries (Sections [4.3]({{< relref "/sc-spatial/04-visium.md#43-visium-hd" >}}) and [10.3]({{< relref "/sc-spatial/10-spatial-analysis.md#103-cell-segmentation" >}})).
@@ -109,6 +125,37 @@ The statistical and machine-learning models used for spatial data fall into a fe
 
 **Which model when.** Start with a count model (negative binomial) for any testing problem and add spatial structure only if the question is spatial; use Gaussian processes or Moran's I to ask which genes are spatially structured; use MRF or graph models to cut a section into domains; use deconvolution only for units larger than a cell; and use image-based segmentation plus per-cell tables for imaging data of any modality. Never cluster a protein table on raw intensities: transform first.
 
+**Code: spatially variable genes with Moran's I.** Build a neighbour graph from the spot grid, then compute Moran's I for each gene with squidpy 1.8 (permutation $p$-values, Benjamini-Hochberg correction). The block ran on the 500 most variable genes of the lymph-node section of Section 3.10 (4,035 spots) in about 2 minutes on 2 cores, with `n_perms=100`; use more permutations and all genes for a real analysis.
+
+```python
+import scanpy as sc, squidpy as sq
+
+adata = sq.read.visium("data/ln", counts_file="V1_Human_Lymph_Node_filtered_feature_bc_matrix.h5")
+adata.var_names_make_unique()
+sc.pp.normalize_total(adata, target_sum=1e4); sc.pp.log1p(adata)
+sc.pp.highly_variable_genes(adata, n_top_genes=500)
+sq.gr.spatial_neighbors(adata, coord_type="grid", n_neighs=6)       # hexagonal lattice: 6 neighbours
+genes = adata.var_names[adata.var["highly_variable"]]
+sq.gr.spatial_autocorr(adata, mode="moran", genes=genes, n_perms=100, n_jobs=1, seed=0)
+print(adata.uns["moranI"].head(5)[["I", "pval_norm_fdr_bh"]])
+```
+
+The top five genes were `IGHG2` ($I = 0.66$), `CR2` (0.60), `MT-CO3` (0.58), `IGLC1` (0.54) and `CXCL13` (0.54), all with adjusted $p$ near 0. Immunoglobulin genes and the follicle-associated `CR2` and `CXCL13` mark B-cell zones, which is the structure expected in a lymph node; a mitochondrial gene in the list is a reminder that Moran's I also detects spatial gradients of capture efficiency or cell density, not only gene-specific programmes.
+
+**Code: neighbourhood enrichment on an imaging dataset.** For imaging data the unit is a cell with coordinates and a cluster label. Squidpy ships a MIBI-TOF dataset (3,309 cells, 36 protein markers; already processed, so the intensities are scaled and need no further transform):
+
+```python
+import squidpy as sq
+
+adata = sq.datasets.mibitof()                                       # downloads 20 MB on first call
+sq.gr.spatial_neighbors(adata, coord_type="generic", n_neighs=10)   # kNN graph on cell centroids
+sq.gr.nhood_enrichment(adata, cluster_key="Cluster", n_perms=200, seed=0)
+z = adata.uns["Cluster_nhood_enrichment"]["zscore"]                 # cluster x cluster z-scores
+```
+
+On this dataset the object has 8 clusters; the diagonal of the $z$-score matrix (a cluster next to cells of its own kind) was largest for `Epithelial` (30.5), `Imm_other` (20.3), `Tcell_CD4` (14.0) and `Tcell_CD8` (12.8), and smallest for `Myeloid_CD11c` (8.2) and `Myeloid_CD68` (7.0), run with 200 permutations (the first call compiles numba code and took several minutes on 2 cores). Positive diagonal values mean that cells of a type cluster together more than expected under random label permutation.
+
+
 ## 3.7 Research directions and applications
 
 ### 3.7.1 Research directions
@@ -144,3 +191,45 @@ Pixels $= 700 \times 400 = 280{,}000$. Time $= 280{,}000 / 200 = 1{,}400$ s, whi
 
 A protein panel (CODEX or IMC) answers the first question: PD-1, CD3 and a tumour marker are well-validated antibody targets and the readout is a cell map. For the second question, an RNA assay is needed: Visium HD (probe-based, FFPE) or an imaging panel. Run them on adjacent sections (Section 3.3), or choose a co-profiling method, and register the sections before comparing.
 </details>
+
+
+## 3.9 Public datasets for spatial data
+
+The squidpy loaders download a pre-processed copy from `exampledata.scverse.org` on first use; file sizes are those of the servers' headers (December 2026).
+
+| Dataset | Accession or loader | What it is | Size | Good for |
+|---|---|---|---|---|
+| Visium human lymph node | 10x Genomics `V1_Human_Lymph_Node`; `sq.datasets.visium("V1_Human_Lymph_Node")` | Visium v1 section: 4,992 spots, 4,035 under tissue | 31 MB matrix + 8 MB spatial archive | Spot-level QC, deconvolution, spatially variable genes (Section 3.10) |
+| Visium mouse brain, H&E | `sq.datasets.visium_hne_adata()` | Pre-processed coronal brain section, 2,688 spots × 18,078 genes | 329 MB | Spatial domains with strong anatomy |
+| MERFISH hypothalamic preoptic region | `sq.datasets.merfish()`; [Moffitt et al. 2018](https://doi.org/10.1126/science.aau5324) | 73,655 cells × 161 genes with coordinates | 52 MB | Imaging-based RNA at cell resolution; neighbourhood statistics |
+| MIBI-TOF | `sq.datasets.mibitof()` | 3,309 cells × 36 protein markers, with cluster labels (Hartmann et al., cited in the squidpy documentation) | 20 MB | Spatial proteomics; neighbourhood enrichment |
+| Imaging mass cytometry, breast cancer | `sq.datasets.imc()`; [Jackson et al. 2020](https://doi.org/10.1038/s41586-019-1876-x) | Subset of 4,668 cells × 34 markers | 1.6 MB | Smallest working example of cell × marker data |
+| Slide-seqV2 | `sq.datasets.slideseqv2()`; [Stickels et al. 2021](https://doi.org/10.1038/s41587-020-0739-1) | 41,786 beads × 4,000 genes | 264 MB | Near-cellular bead arrays; sparsity at 10 µm |
+
+Visium CytAssist and Visium HD datasets are listed in Section 4.13.
+
+## 3.10 Try it on real data
+
+**Question.** Does a public Visium section follow the geometry of Section 3.2, and which genes are spatially structured? This is the workflow of Sections 3.2 and 3.6 on one slide.
+
+**Dataset.** 10x Genomics Visium v1, human lymph node (`V1_Human_Lymph_Node`, Space Ranger 1.1.0 release): 4,992 spots on the slide, 4,035 under tissue. Downloads: 31 MB filtered matrix and 8 MB spatial archive (the 100+ MB tissue image is not needed).
+
+```bash
+B=https://cf.10xgenomics.com/samples/spatial-exp/1.1.0/V1_Human_Lymph_Node
+mkdir -p data/ln && cd data/ln
+wget $B/V1_Human_Lymph_Node_filtered_feature_bc_matrix.h5 $B/V1_Human_Lymph_Node_spatial.tar.gz
+tar xzf V1_Human_Lymph_Node_spatial.tar.gz && cd ../..   # creates spatial/ with tissue_positions_list.csv
+```
+
+**Environment.** Python 3.13, scanpy 1.13, squidpy 1.8.4 (`pip install scanpy squidpy`). The first import of scanpy is slow on a fresh machine (compilation of numba functions); measured runs here took about 1 minute for the geometry block and about 2 minutes for Moran's I on 2 shared cores.
+
+**Step 1: geometry.** Run the block of Section 3.2. Expected: `4992 4035` and `43.2 mm^2 lattice; 0.274 fraction measured`.
+
+**Step 2: depth and spatial structure.** Run the Moran's I block of Section 3.6. To report per-spot depth as well, insert these two lines right after `adata.var_names_make_unique()`, before normalisation:
+
+```python
+sc.pp.calculate_qc_metrics(adata, inplace=True)       # on raw counts
+print(adata.obs[["total_counts", "n_genes_by_counts"]].median())
+```
+
+**Sanity check.** The median spot had 20,239 UMIs and 5,999 genes: far deeper than a single droplet cell (6,628 UMIs in the PBMC example of Section 2.10), because a spot pools several cells. The top Moran's I values were 0.54 to 0.66 for immunoglobulin genes, `CR2` and `CXCL13`; values near 0 would indicate no spatial structure.

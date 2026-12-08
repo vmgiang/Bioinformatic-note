@@ -84,6 +84,33 @@ sdata = sdio.visium_hd("sample_hd/outs", bin_size=8)
 # hd  <- Load10X_Spatial("sample_hd/outs", bin.size = c(8, 16))   # Visium HD
 ```
 
+**Space Ranger command lines (not executed here).** A CytAssist FFPE run needs the probe set, the microscope image and the CytAssist image; the slide serial number and capture area (`<slide>` and `<area>`; the area is one of the capture areas of the slide, such as `A1`) are given on each dataset's page and are not repeated here. The reference is the 11.4 GB `refdata-gex-GRCh38-2020-A` archive from `cf.10xgenomics.com/supp/spatial-exp/`, and the probe set is `Visium_Human_Transcriptome_Probe_Set_v2.0_GRCh38-2020-A.csv` from `cf.10xgenomics.com/supp/spatial-exp/probeset/`. Both URLs responded in December 2026; the flags are those documented for Space Ranger 3.x and later, and were not run here because the FASTQ archive of this dataset is 17 GB.
+
+```bash
+# not executed here
+spaceranger count --id=ffpe_breast \
+    --transcriptome=refdata-gex-GRCh38-2020-A \
+    --probe-set=Visium_Human_Transcriptome_Probe_Set_v2.0_GRCh38-2020-A.csv \
+    --fastqs=CytAssist_FFPE_Human_Breast_Cancer_fastqs \
+    --image=CytAssist_FFPE_Human_Breast_Cancer_tissue_image.tif \
+    --cytaimage=CytAssist_FFPE_Human_Breast_Cancer_image.tif \
+    --slide=<slide> --area=<area> \
+    --create-bam=false --localcores=16 --localmem=64
+```
+
+Visium HD uses the same kind of command with the HD slide serial, the dataset's own probe set and the HD FASTQs; Space Ranger then writes the `binned_outputs/` and `segmented_outputs/` folders listed above.
+
+**Reading a standard Visium section with SpatialData (executed).** `spatialdata_io.visium` (spatialdata-io 0.7) reads a Space Ranger 1.x or later output folder, including the older `tissue_positions_list.csv` layout of the lymph-node section of Section 4.14. It returned an object with the hires and lowres images and 4,035 spot shapes:
+
+```python
+import spatialdata_io as sdio
+
+sdata = sdio.visium("data/ln", counts_file="V1_Human_Lymph_Node_filtered_feature_bc_matrix.h5",
+                    dataset_id="V1_Human_Lymph_Node")
+print(sdata)          # Images: hires and lowres; Shapes: 4,035 spots; Tables: spot x gene counts
+```
+
+
 ## 4.5 Standard Visium and Visium HD compared
 
 | | Visium (v2, CytAssist) | Visium HD |
@@ -127,6 +154,21 @@ sdata = sdio.visium_hd("sample_hd/outs", bin_size=8)
 
 A practical check is to cluster at two bin sizes and compare: if the same domains appear at 8 and 16 µm, the 16 µm result is more robust; if 8 µm shows structures missing at 16 µm, they are real but small.
 
+**Code: read the bin-level metrics of a real run.** Every Visium HD run ships a `metrics_summary.csv` with counts per bin size. Download it with `wget` (the vendor's server refuses some Python user agents) and read it with pandas; it ran in seconds on the public colon-cancer dataset of Section 4.14.
+
+```python
+import pandas as pd
+
+# wget https://cf.10xgenomics.com/samples/spatial-exp/3.0.0/Visium_HD_Human_Colon_Cancer/Visium_HD_Human_Colon_Cancer_metrics_summary.csv
+m = pd.read_csv("Visium_HD_Human_Colon_Cancer_metrics_summary.csv").iloc[0]
+for size in ("2 µm", "8 µm", "16 µm"):
+    n = m[f"Number of {'Squares' if size == '2 µm' else 'Bins'} Under Tissue {size}"]
+    u = m[f"Mean UMIs Under Tissue per {'Square' if size == '2 µm' else 'Bin'} {size}"]
+    print(size, int(n), round(u, 1))
+```
+
+The output is `2 µm 8731400 30.5`, `8 µm 545913 488.4`, `16 µm 137051 1945.9`: 16 two-micron squares per 8 µm bin (8,731,400 / 545,913 = 15.99) and 4 eight-micron bins per 16 µm bin, with the mean UMIs per unit growing about 16-fold and 4-fold, as the geometry demands. At 30.5 UMIs per 2 µm square the data are too sparse to analyse at that level, which is why binning or segmentation is needed.
+
 ## 4.7 From bins to cells: segmentation and assignment
 
 Two approaches to assign 2 µm squares to cells are in common use.
@@ -138,6 +180,30 @@ Two approaches to assign 2 µm squares to cells are in common use.
 **Segmentation-free** alternatives avoid cell boundaries altogether: FICTURE ([Si et al. 2024](https://doi.org/10.1038/s41592-024-02415-2)) learns latent factors directly from the submicron transcript coordinates, and STHD ([Sun et al. 2025](https://doi.org/10.1186/s13059-025-03608-4)) assigns probabilistic cell types to single high-definition spots. Use them when nuclei are hard to segment (dense lymphoid tissue, overlapping nuclei).
 
 **Quality checks.** Report the fraction of squares assigned to a cell (the rest are cytoplasm, matrix or lost); compare cell areas with expectations (a cell area from 4 µm² times its squares, Section 4.3); check that cell-type marker genes are not shared between neighbouring cells beyond what the biology allows; and compare with an scRNA-seq reference (Section 10.7).
+
+**Code: bin2cell on Visium HD (not executed here).** The calls below follow the bin2cell package (version 0.3.5; the API was checked by inspecting the installed signatures: `read_visium`, `scaled_he_image`, `destripe`, `stardist`, `insert_labels`, `expand_labels`, `bin_to_cell`). They need the 2 µm bins of the Visium HD colon-cancer run (inside the 15.9 GB `binned_outputs` archive), the 11 GB full-resolution tissue image, and `pip install bin2cell stardist tensorflow`. Expect a GPU or several hours of CPU time for StarDist on a full section.
+
+```python
+import scanpy as sc, bin2cell as b2c
+
+adata = b2c.read_visium("binned_outputs/square_002um",
+                        source_image_path="Visium_HD_Human_Colon_Cancer_tissue_image.btf")
+adata.var_names_make_unique()
+sc.pp.filter_genes(adata, min_cells=3); sc.pp.filter_cells(adata, min_counts=1)
+
+b2c.scaled_he_image(adata, mpp=0.5, save_path="stardist/he.tiff")          # H&E at 0.5 um per pixel
+b2c.destripe(adata)                                                        # correct row/column capture bias
+b2c.stardist(image_path="stardist/he.tiff", labels_npz_path="stardist/he.npz",
+             stardist_model="2D_versatile_he", prob_thresh=0.01)           # nuclei on the H&E
+b2c.insert_labels(adata, labels_npz_path="stardist/he.npz", basis="spatial",
+                  spatial_key="spatial_cropped_150_buffer", mpp=0.5, labels_key="labels_he")
+b2c.expand_labels(adata, labels_key="labels_he", expanded_labels_key="labels_he_expanded")
+cdata = b2c.bin_to_cell(adata, labels_key="labels_he_expanded",
+                        spatial_keys=["spatial", "spatial_cropped_150_buffer"])   # cell x gene AnnData
+print(cdata.n_obs, cdata.obs["bin_count"].median())
+```
+
+The key `spatial_cropped_150_buffer` is the default name that `scaled_he_image` gives to the cropped coordinates (buffer 150). Check that `cdata.obs["bin_count"]` (number of 2 µm squares per cell) is of the order of the 20 squares per cell expected from Section 3.2, and inspect the masks on several regions, as the quality checks above advise.
 
 ## 4.8 Visium HD 3' and CytAssist details
 
@@ -222,3 +288,44 @@ Expected count in a bin $= 5 \times 10^{-5} \times 208.3 = 0.0104$. Probability 
 
 Possible causes: (i) lateral diffusion or spot swapping from nearby Xist-expressing material (for example a female-derived section on the same slide or a contaminating cell), (ii) probe mis-assignment or a real, rare cell population. If Xist signal decays with distance from the edge and the same pattern appears for other highly expressed genes of that structure, diffusion is likely. A test: plot Xist counts against distance from the boundary and compare with a gene of similar abundance whose cells are not nearby; or estimate contamination with SpotClean (Section 4.9).
 </details>
+
+
+## 4.13 Public Visium datasets
+
+All files below responded on `cf.10xgenomics.com` in December 2026; sizes are from the servers' headers. The 10x dataset pages also list slide serial numbers, image sizes and the Space Ranger version used.
+
+| Dataset | Accession (file prefix) | What it is | Size | Good for |
+|---|---|---|---|---|
+| Visium v1, human lymph node | `V1_Human_Lymph_Node` (Space Ranger 1.1.0) | 4,992 spots, 4,035 under tissue; median 20,239 UMIs and 5,999 genes per spot | 31 MB matrix + 8 MB spatial archive | Fast tests of any spot-level workflow; Section 4.14 |
+| Visium CytAssist, FFPE human breast cancer | `CytAssist_FFPE_Human_Breast_Cancer` (Space Ranger 2.0.0) | 4,992 spots, 199.7 million reads, median 5,712 genes and 13,532 UMIs per spot, probe-based | 33 MB matrix; 17 GB FASTQ; 1.3 GB tissue image | FFPE probe chemistry; rerunning Space Ranger with a CytAssist image |
+| Visium HD, human colon cancer | `Visium_HD_Human_Colon_Cancer` (Space Ranger 3.0.0) | 721 million reads; 8,731,400 2 µm squares, 545,913 8 µm bins and 137,051 16 µm bins under tissue | 15.9 GB binned outputs; 62 MB spatial archive; 0.8 GB feature slice; 11 GB image | Bin-size choice and segmentation (Sections 4.6 and 4.7) |
+| Visium mouse brain, H&E (squidpy) | `sq.datasets.visium_hne_adata()` | 2,688 spots × 18,078 genes, processed | 329 MB | Domain detection on strongly layered tissue |
+
+Space Ranger-ready references are the `refdata-gex-GRCh38-2020-A` archive (11.4 GB) and, for probe chemistry, the probe-set CSV of the dataset itself (6.1 MB for the colon and breast datasets).
+
+## 4.14 Try it on real data
+
+**Question.** What does a Space Ranger output look like once loaded, and do the spot numbers match the geometry of Section 4.1? Rerunning Space Ranger is shown in Section 4.4 but not required: the public run already provides its `filtered_feature_bc_matrix.h5` and `spatial/` folder.
+
+**Dataset.** `V1_Human_Lymph_Node` from Section 4.13 (31 MB + 8 MB). The same download as in Section 3.10:
+
+```bash
+B=https://cf.10xgenomics.com/samples/spatial-exp/1.1.0/V1_Human_Lymph_Node
+mkdir -p data/ln && cd data/ln
+wget $B/V1_Human_Lymph_Node_filtered_feature_bc_matrix.h5 $B/V1_Human_Lymph_Node_spatial.tar.gz
+tar xzf V1_Human_Lymph_Node_spatial.tar.gz && cd ../..
+```
+
+**Steps.** Python 3.13, scanpy 1.13, squidpy 1.8.4; about 1 minute on 2 cores after the first import. Load the section with squidpy and print its structure and depth:
+
+```python
+import scanpy as sc, squidpy as sq
+
+adata = sq.read.visium("data/ln", counts_file="V1_Human_Lymph_Node_filtered_feature_bc_matrix.h5")
+adata.var_names_make_unique()
+print(adata.shape, adata.obs.columns.tolist(), list(adata.uns["spatial"]))
+sc.pp.calculate_qc_metrics(adata, inplace=True)
+print(adata.obs[["total_counts", "n_genes_by_counts"]].median().to_dict())
+```
+
+**Sanity check.** Expected output: `(4035, 36601)`, the columns `['in_tissue', 'array_row', 'array_col']`, the library id `V1_Human_Lymph_Node`, and median 20,239 total counts and 5,999 genes per spot. The 36,601 features are the genes of the GRCh38-2020-A reference. Only the 4,035 under-tissue spots are loaded, out of the 4,992 positions in `spatial/tissue_positions_list.csv`. The next step is the spatially variable gene screen of Section 3.6 or the deconvolution of Section 10.7.

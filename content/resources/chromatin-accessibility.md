@@ -50,6 +50,18 @@ $$
 
 The TSS cut-offs depend on the annotation used, so compare like with like.
 
+### 1.4 Public datasets for practice
+
+| Dataset | Accession | What it is | Size | Good for |
+|---|---|---|---|---|
+| ENCODE GM12878 ATAC-seq (Snyder lab) | [ENCSR095QNB](https://www.encodeproject.org/experiments/ENCSR095QNB/) | Human lymphoblastoid line, 2 biological replicates, paired-end 2 × 100 bp, GRCh38 reference files | 4 FASTQ files of 2.0–2.4 GB; filtered BAMs 2.5–2.8 GB | A full bulk workflow; comparing your peaks with ENCODE's IDR peaks (ENCFF945SYZ) |
+| ENCODE GM12878 ATAC-seq (3 replicates) | [ENCSR637XSC](https://www.encodeproject.org/experiments/ENCSR637XSC/) | Same cell line, 3 biological replicates, paired-end | 24 FASTQ files of 1.5–2.0 GB each | Replicate concordance and IDR with three replicates; too large for a first run |
+| ENCODE exclusion list v2 | [ENCFF356LFX](https://www.encodeproject.org/files/ENCFF356LFX/) (annotation [ENCSR636HFF](https://www.encodeproject.org/annotations/ENCSR636HFF/)) | 636 GRCh38 regions that give artefactual signal ([Amemiya et al. 2019](https://doi.org/10.1038/s41598-019-45839-z)) | 8 KB | Filtering any ATAC, ChIP or CUT&Tag peak set |
+| 10x Genomics PBMC 5k scATAC (Next GEM) | [atac_pbmc_5k_nextgem](https://cf.10xgenomics.com/samples/cell-atac/2.0.0/atac_pbmc_5k_nextgem/atac_pbmc_5k_nextgem_fragments.tsv.gz) (10x sample ID) | Human PBMCs from one healthy donor, Cell Ranger ATAC 2.0.0, GRCh38-2020-A | `fragments.tsv.gz` 1.0 GB, peak-barcode matrix 63 MB | The single-cell workflow of section 3.1 |
+| 10x Genomics PBMC 10k multiome (ATAC + gene expression) | [pbmc_granulocyte_sorted_10k](https://cf.10xgenomics.com/samples/cell-arc/2.0.0/pbmc_granulocyte_sorted_10k/pbmc_granulocyte_sorted_10k_atac_fragments.tsv.gz) (10x sample ID) | Same nucleus measured for RNA and ATAC, GRCh38 | ATAC fragments 2.4 GB, RNA matrix 192 MB | Peak–gene links and gene activity scores (section 3.4) |
+
+Sizes are the `Content-Length` of the files as served in December 2026.
+
 ## 2. Intermediate: the workflow
 
 {{< figure src="images/guide/g5_workflow.png" caption="**Fig. 5.3 | Bulk and single-cell ATAC-seq workflows.** Top, bulk: trimming and alignment (Bowtie2); removal of mitochondrial reads, duplicates and blacklisted regions; Tn5 shift correction (+4/−5); peak calling (MACS3); reproducible peaks (IDR or consensus) and differential accessibility (DiffBind). Bottom, single cell: fragment files; cell quality control (TSS enrichment, fragments per cell, FRiP); a cell × tile or peak matrix; latent semantic indexing (TF-IDF and SVD) or spectral embedding; clustering with chromVAR motif deviations; and peak–gene links, including from multiome data. Tools: nf-core/atacseq (bulk); ArchR, Signac and SnapATAC2 (single cell). Schematic." >}}
@@ -67,6 +79,89 @@ The TSS cut-offs depend on the annotation used, so compare like with like.
 
 **Consensus peaks.** Peaks called separately per sample have different boundaries. Merge them into one set (for example, peaks found in at least two samples, resized to a fixed width around the summit) before counting, or the count matrix compares different regions across samples.
 
+### 2.1 Try it on real data
+
+**Dataset.** ENCODE experiment [ENCSR095QNB](https://www.encodeproject.org/experiments/ENCSR095QNB/): ATAC-seq on GM12878 cells, paired-end 2 × 100 bp. Replicate 1 is ENCFF411MVZ (read 1, 2.2 GB) and ENCFF736ZWY (read 2, 2.4 GB). The recipe uses only the first 10 million read pairs of each file, which is enough to see the full signature of a good library and keeps the run short. (A head-of-file subset is not a random sample, because reads are ordered by flow-cell position; use the whole file for any real analysis.)
+
+**Assumed:** Linux, 8 cores, 32 GB RAM, 25 GB free disk; fastp 0.23, Bowtie2 2.5, samtools 1.20, deepTools 3.5, MACS3 3.0, bedtools 2.31, pyBigWig. Expected time is about 45–60 minutes, most of it in Bowtie2 (about 5 GB RAM). None of the commands below was executed for this page (`# not executed here`); the accessions and URLs were checked, the run times are estimates.
+
+**Step 1. Download a subset and the references.**
+
+```bash
+# not executed here
+mkdir -p atac/{raw,ref,out} && cd atac
+E=https://www.encodeproject.org/files
+curl -sL $E/ENCFF411MVZ/@@download/ENCFF411MVZ.fastq.gz | zcat | head -n 40000000 | gzip > raw/rep1_R1.fastq.gz
+curl -sL $E/ENCFF736ZWY/@@download/ENCFF736ZWY.fastq.gz | zcat | head -n 40000000 | gzip > raw/rep1_R2.fastq.gz
+# Bowtie2 index (GRCh38, no ALT contigs, chr-prefixed names; 3.7 GB), blacklist v2, annotation, FASTA
+curl -sL https://genome-idx.s3.amazonaws.com/bt/GRCh38_noalt_as.zip -o ref/idx.zip && unzip -q ref/idx.zip -d ref/idx
+curl -sL https://raw.githubusercontent.com/Boyle-Lab/Blacklist/master/lists/hg38-blacklist.v2.bed.gz | zcat > ref/hg38-blacklist.v2.bed
+curl -sL https://ftp.ebi.ac.uk/pub/databases/gencode/Gencode_human/release_47/gencode.v47.basic.annotation.gtf.gz | zcat > ref/gencode.gtf
+```
+
+`head` closes the pipe early, so curl may print a "write error" message; it is harmless. The blacklist file should have 636 lines.
+
+**Step 2. Trim, align, filter.**
+
+```bash
+# not executed here
+fastp -i raw/rep1_R1.fastq.gz -I raw/rep1_R2.fastq.gz -o out/R1.fq.gz -O out/R2.fq.gz \
+      --detect_adapter_for_pe -w 8 -j out/fastp.json -h out/fastp.html
+bowtie2 -x ref/idx/GRCh38_noalt_as --very-sensitive -X 2000 --no-mixed --no-discordant \
+        -p 8 -1 out/R1.fq.gz -2 out/R2.fq.gz 2> out/bowtie2.log \
+ | samtools view -u -q 30 -f 2 -F 1804 - \
+ | samtools sort -n -u -@ 4 - \
+ | samtools fixmate -m -u - - \
+ | samtools sort -u -@ 4 - \
+ | samtools markdup -r -@ 4 - out/rep1.rmdup.bam
+samtools index out/rep1.rmdup.bam
+samtools idxstats out/rep1.rmdup.bam | awk '{t+=$3} $1=="chrM"{m=$3} END{print "chrM fraction:", m/t}'
+samtools view -b -o out/rep1.noM.bam out/rep1.rmdup.bam $(samtools idxstats out/rep1.rmdup.bam | cut -f1 | grep -v -e '^chrM$' -e '^\*$')
+samtools index out/rep1.noM.bam
+```
+
+`-F 1804` drops unmapped, mate-unmapped, secondary, QC-fail and duplicate reads; `-f 2` keeps properly paired reads. `fixmate -m` adds the mate-score tags that `markdup` needs, which is why the BAM is name-sorted first and coordinate-sorted afterwards.
+
+**Step 3. Tn5 shift, blacklist, peaks.**
+
+```bash
+# not executed here
+alignmentSieve -b out/rep1.noM.bam -o out/rep1.shift.unsorted.bam --ATACshift \
+               --blackListFileName ref/hg38-blacklist.v2.bed -p 8
+samtools sort -@ 4 -o out/rep1.shift.bam out/rep1.shift.unsorted.bam && samtools index out/rep1.shift.bam
+macs3 callpeak -t out/rep1.shift.bam -f BAMPE -g hs -n rep1 --outdir out/peaks -q 0.01 --keep-dup all
+wc -l out/peaks/rep1_peaks.narrowPeak
+```
+
+Duplicates were already removed with `samtools markdup`, hence `--keep-dup all`. MACS3 with `-f BAMPE` uses each real fragment instead of modelling a fragment size.
+
+**Step 4. QC: fragment sizes, TSS enrichment, FRiP.**
+
+```bash
+# not executed here
+bamPEFragmentSize -b out/rep1.noM.bam --histogram out/fragsize.png --maxFragmentLength 1000 -p 8
+bamCoverage -b out/rep1.shift.bam -o out/rep1.insertions.bw --Offset 1 --binSize 1 --normalizeUsing CPM -p 8
+awk -F'\t' '$3=="transcript" && $1 ~ /^chr([0-9]+|X)$/ {t=($7=="+")?$4-1:$5; print $1"\t"t"\t"t+1}' ref/gencode.gtf | sort -u > out/tss.bed
+samtools view -c -L out/peaks/rep1_peaks.narrowPeak out/rep1.shift.bam | awk -v n=$(samtools view -c out/rep1.shift.bam) '{print "FRiP:", $1/n}'
+```
+
+```python
+# not executed here: TSS enrichment = smoothed centre / mean of the outer 100 bp on each side (±2 kb window)
+import numpy as np, pyBigWig
+bw = pyBigWig.open("out/rep1.insertions.bw")
+tss = [l.split("\t")[:2] for l in open("out/tss.bed")][::5]            # every 5th TSS is plenty
+prof = []
+for chrom, pos in tss:
+    pos = int(pos)
+    if pos >= 2000 and pos + 2000 <= bw.chroms().get(chrom, 0):
+        prof.append(np.nan_to_num(np.array(bw.values(chrom, pos - 2000, pos + 2000))))
+prof = np.mean(prof, axis=0)
+smooth = np.convolve(prof, np.ones(51) / 51, mode="same")
+print("TSS enrichment:", smooth[1900:2100].max() / np.r_[prof[:100], prof[-100:]].mean())
+```
+
+**Sanity checks.** (1) The fragment-length histogram should show a sharp nucleosome-free peak below 100 bp and a shoulder or peak near 200 bp (Fig. 5.2a). (2) TSS enrichment should exceed about 7 and FRiP about 0.2–0.3 (table in section 1.3); `bowtie2.log` should report an overall alignment rate above 90%, and the chrM fraction should be well below 50%. (3) `rep1_peaks.narrowPeak` should hold tens of thousands of peaks. A useful cross-check is to download the ENCODE IDR peaks of the same experiment (`curl -sL $E/ENCFF945SYZ/@@download/ENCFF945SYZ.bed.gz -o ref/encode_idr.bed.gz`, GRCh38) and count how many are recovered: `bedtools intersect -u -a ref/encode_idr.bed.gz -b out/peaks/rep1_peaks.narrowPeak | wc -l`, against `zcat ref/encode_idr.bed.gz | wc -l`. Most ENCODE peaks should also be found by a 10-million-pair subset (a rule of thumb, not a tested figure); a very low overlap points to a wrong genome build or a failed step.
+
 ## 3. Advanced
 
 ### 3.1 Single-cell ATAC
@@ -79,6 +174,25 @@ $$
 
 where $x_{ij}$ is the count in region $i$ and cell $j$. The first factor normalises for depth per cell; the second up-weights regions open in few cells. A truncated SVD follows; the first component usually tracks depth and is dropped.
 
+The same weighting in a few lines of Python, for a cells × regions count matrix. It was run on a random sparse matrix to check that it executes and returns a cells × components array; it has not been run on real data.
+
+```python
+import numpy as np
+import scipy.sparse as sp
+from sklearn.utils.extmath import randomized_svd
+
+def tfidf_lsi(X, n_components=30, seed=0):
+    """X: cells x regions sparse counts. Returns the embedding without component 1 (depth)."""
+    X = sp.csr_matrix(X, dtype=np.float64)
+    n_cells = X.shape[0]
+    tf = sp.diags(1.0 / np.asarray(X.sum(axis=1)).ravel()) @ X           # divide by the cell's total
+    idf = np.log1p(n_cells / np.asarray(X.sum(axis=0)).ravel())          # rare regions weigh more
+    U, S, _ = randomized_svd(tf @ sp.diags(idf), n_components + 1, random_state=seed)
+    return (U * S)[:, 1:]
+```
+
+Empty regions (column sum 0) must be removed first, or the IDF divides by zero.
+
 | Tool | Strength | Reference |
 |---|---|---|
 | ArchR | Memory-efficient arrow files, complete R workflow | [Granja et al. 2021](https://doi.org/10.1038/s41588-021-00790-6) |
@@ -90,6 +204,28 @@ Per-cell QC uses the same ideas as bulk: fragments per cell (often > 1,000–3,0
 **Benchmarks.** [Luo et al. 2024](https://doi.org/10.1186/s13059-024-03356-x) found SnapATAC and SnapATAC2 best at separating complex cell-type structure; LSI-based pipelines showed a library-size bias; SnapATAC2 was fastest and ArchR used least memory. [De Rop et al. 2023](https://doi.org/10.1038/s41587-023-01881-x) compared eight scATAC protocols across 47 experiments on the same sample and showed that data quality differs more by protocol than by analysis method.
 
 **From peaks to genes.** A *gene activity score* sums accessibility over a gene body and promoter as a proxy for expression, useful for annotating clusters. *Peak-to-gene links* correlate accessibility of distal peaks with expression of nearby genes across cells (needs multiome or integrated RNA).
+
+**Worked pipeline: SnapATAC2 on the 10x PBMC 5k fragments.** The real library API (SnapATAC2 2.10; the function was called `import_data` in some earlier releases), on the `atac_pbmc_5k_nextgem` fragment file from section 1.4 (1.0 GB, GRCh38). Expect roughly 15–30 minutes on 8 cores with 16–32 GB RAM; not executed here.
+
+```python
+# not executed here
+import snapatac2 as snap
+
+url = "https://cf.10xgenomics.com/samples/cell-atac/2.0.0/atac_pbmc_5k_nextgem/atac_pbmc_5k_nextgem_fragments.tsv.gz"
+# curl -O <url>  (1.0 GB) first, then:
+data = snap.pp.import_fragments("atac_pbmc_5k_nextgem_fragments.tsv.gz", chrom_sizes=snap.genome.hg38,
+                                file="pbmc5k.h5ad", sorted_by_barcode=False, min_num_fragments=500)
+snap.metrics.tsse(data, snap.genome.hg38)                  # per-cell TSS enrichment
+snap.pp.filter_cells(data, min_counts=5000, min_tsse=10, max_counts=100000)
+snap.pp.add_tile_matrix(data, bin_size=5000)               # cells x 5-kb bins
+snap.pp.select_features(data, n_features=250000)
+snap.pp.scrublet(data); snap.pp.filter_doublets(data)
+snap.tl.spectral(data)                                     # spectral embedding (replaces LSI)
+snap.pp.knn(data); snap.tl.leiden(data); snap.tl.umap(data)
+snap.pl.umap(data, color="leiden")                      # interactive Plotly figure
+```
+
+Check: after filtering you should be left with a few thousand cells (the library holds about 5,000), the TSS-enrichment-versus-fragments plot (`snap.pl.tsse`) should show a cluster of cells with enrichment above 10 and several thousand fragments, and the UMAP should separate lymphoid (T, B, NK) from myeloid (monocyte) clusters. The thresholds are starting points; read them off the plot rather than copying them.
 
 ### 3.2 Motifs and sequence models
 
@@ -124,6 +260,23 @@ The central problem is **Tn5 sequence bias**. Tn5 does not cut at random: it pre
 > Half of the apparent footprint was sequence bias. TOBIAS's own score is defined differently (it contrasts flanking and core signal after correction), so use this as the logic, not as its formula.
 
 **Decision rule.** Use footprinting to compare TF activity *between* conditions (for example `BINDetect` differential binding), where shared biases cancel. Treat a single-sample "bound or unbound" call at an individual site as a hypothesis, to be backed by ChIP-seq, CUT&Tag or a matching motif-and-conservation signal.
+
+**TOBIAS in three commands.** Run `ATACorrect` on the filtered BAM *before* any Tn5 shifting (it applies the shift itself), score the corrected signal, then compare two conditions. Not executed here; TOBIAS 0.16 assumed, `GRCh38.primary_assembly.genome.fa` from the GENCODE release used above, and motifs from JASPAR 2024 (`JASPAR2024_CORE_vertebrates_non-redundant_pfms_jaspar.txt`, 284 KB).
+
+```bash
+# not executed here
+for s in A B; do   # one BAM per condition, e.g. ENCODE replicate 1 and 2 of ENCSR095QNB
+  TOBIAS ATACorrect --bam $s.noM.bam --genome GRCh38.primary_assembly.genome.fa \
+        --peaks merged_peaks.bed --blacklist hg38-blacklist.v2.bed --outdir tobias --prefix $s --cores 8
+  TOBIAS ScoreBigwig --signal tobias/${s}_corrected.bw --regions merged_peaks.bed \
+        --output tobias/${s}_footprints.bw --cores 8
+done
+TOBIAS BINDetect --motifs JASPAR2024_CORE_vertebrates_non-redundant_pfms_jaspar.txt \
+      --signal tobias/A_footprints.bw tobias/B_footprints.bw --genome GRCh38.primary_assembly.genome.fa \
+      --peaks merged_peaks.bed --cond_names A B --outdir tobias/bindetect --cores 8
+```
+
+`BINDetect` writes one folder per motif and a `bindetect_results.txt` table with the bound-site counts and the differential-binding score per motif. Replicates of one cell line should give scores near zero; a footprint dip that disappears in the uncorrected-versus-corrected comparison (`_uncorrected.bw` against `_corrected.bw`) was sequence bias, as in the worked example above.
 
 ### 3.4 Single-cell multiome: peak–gene links, doublets and gene activity
 

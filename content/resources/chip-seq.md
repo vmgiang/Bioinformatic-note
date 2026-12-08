@@ -52,6 +52,18 @@ ENCODE's complexity metrics count genomic positions where reads start:
 
 > With 20 million reads starting at 17 million distinct positions, of which 15.5 million have one read and 1.2 million have two: NRF = 17/20 = 0.85, PBC1 = 15.5/17 = 0.91, PBC2 = 15.5/1.2 = 12.9. NRF is slightly below the preferred 0.9, so the library is mildly over-amplified; PBC1 and PBC2 are fine.
 
+### 1.4 Public datasets for practice
+
+| Dataset | Accession | What it is | Size | Good for |
+|---|---|---|---|---|
+| ENCODE CTCF ChIP-seq, GM12878 (Snyder lab) | [ENCSR000DZN](https://www.encodeproject.org/experiments/ENCSR000DZN/); control [ENCSR000EYX](https://www.encodeproject.org/experiments/ENCSR000EYX/) | Transcription-factor ChIP, 2 biological replicates, single-end 36 bp; ENCODE reference IDR peaks ENCFF960ZGP (GRCh38) | FASTQ 975 MB (ENCFF000VUW, rep 1), 499 MB (ENCFF000VUU, rep 2); control 345 MB (ENCFF000VWV) | Narrow peaks, IDR, motif enrichment |
+| ENCODE H3K4me3 ChIP-seq, GM12878 | [ENCSR000DRY](https://www.encodeproject.org/experiments/ENCSR000DRY/); control [ENCSR000DRV](https://www.encodeproject.org/experiments/ENCSR000DRV/) | Narrow histone mark at active promoters, 2 replicates, single-end 36 bp | FASTQ 1.0 GB (ENCFF001EYF) and 0.9 GB (ENCFF001EYE); control 707 MB (ENCFF001HID) | Narrow-mark calling, TSS profiles |
+| ENCODE H3K27me3 ChIP-seq, GM12878 | [ENCSR000DRX](https://www.encodeproject.org/experiments/ENCSR000DRX/); same control ENCSR000DRV | Broad Polycomb mark, 2 replicates, single-end 36 bp | FASTQ 597 MB (ENCFF001EXM) and 792 MB (ENCFF001EXO) | Broad-domain calling (MACS3 `--broad`, SICER-type callers) |
+| CUT&Tag, K562 and H1 cells ([Kaya-Okur et al. 2019](https://doi.org/10.1038/s41467-019-09982-5)) | [GSE124557](https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc=GSE124557) (BioProject PRJNA512492) | Paired-end CUT&Tag for histone marks, Pol II and TFs; K562 H3K27me3 is GSM3536515 (SRR8383510, SRR8383511), K562 IgG is GSM3560264 (SRR8435051, SRR8435052) | The runs used below are 50–180 MB each | SEACR, fragment-size analysis, low-input QC |
+| ENCODE exclusion list v2 | [ENCFF356LFX](https://www.encodeproject.org/files/ENCFF356LFX/) | 636 GRCh38 regions to remove from any peak set ([Amemiya et al. 2019](https://doi.org/10.1038/s41598-019-45839-z)) | 8 KB | Blacklist filtering |
+
+Sizes are the file sizes reported by the ENCODE portal and the European Nucleotide Archive in December 2026.
+
 ## 2. Intermediate: the workflow
 
 {{< figure src="images/guide/g6_workflow.png" caption="**Fig. 6.2 | ChIP-seq and CUT&Tag analysis workflow.** After alignment and filtering (Bowtie2; blacklisted regions removed), the shape of the target decides the peak-calling mode: narrow for transcription factors, H3K4me3 and H3K27ac (MACS3); broad for H3K27me3, H3K36me3 and H3K9me3 (MACS3 in broad mode, SICER). CUT&RUN and CUT&Tag use SEACR or MACS3 with spike-in scaling. Replicates decide reproducibility (IDR < 0.05 or consensus peaks), and differential binding uses count models (DiffBind, csaw). Quality control: NRF, PBC1, NSC, RSC and FRiP (ENCODE), fingerprint plots, and input or IgG controls for ChIP. Schematic." >}}
@@ -79,6 +91,70 @@ ENCODE's complexity metrics count genomic positions where reads start:
 {{< figure src="images/guide/g6_qc.png" caption="**Fig. 6.3 | Strand cross-correlation and peak shape.** **a**, Correlation between plus- and minus-strand read coverage of a simulated transcription-factor ChIP as a function of strand shift. Plus-strand reads mark fragment starts and minus-strand reads mark fragment ends, so the correlation peaks at the fragment length (200 bp; dotted line); NSC and RSC measure the height of this peak relative to background. **b**,**c**, A narrow transcription-factor peak (**b**) and a broad H3K27me3 domain (**c**) need different peak-calling modes; coverage is scaled to its maximum. Data are simulated." >}}
 
 In real data, a second "phantom" peak appears at the read length, caused by mappability; RSC compares the fragment peak with it. A failed ChIP shows a phantom peak but no fragment peak.
+
+### 2.1 Try it on real data
+
+**Dataset.** ENCODE CTCF ChIP-seq in GM12878 cells, [ENCSR000DZN](https://www.encodeproject.org/experiments/ENCSR000DZN/): two biological replicates (FASTQ ENCFF000VUW and ENCFF000VUU, single-end 36 bp, 975 MB and 499 MB) and the matched input control from [ENCSR000EYX](https://www.encodeproject.org/experiments/ENCSR000EYX/) (ENCFF000VWV, 345 MB). Total download about 1.8 GB. CTCF is a good first target: a sharp, strong motif and tens of thousands of peaks.
+
+**Assumed:** Linux, 8 cores, 32 GB RAM, 20 GB free disk; Bowtie2 2.5, samtools 1.20, bedtools 2.31, MACS3 3.0, idr 2.0.4, deepTools 3.5, HOMER 4.11 with the hg38 genome installed. Expected time about 1 hour, mostly alignment (about 5 GB RAM). Not executed here (`# not executed here`); accessions and URLs were checked, run times are estimates.
+
+**Step 1. Download and align** (the Bowtie2 index and blacklist are those of section 2.1 of the [chromatin accessibility chapter](../chromatin-accessibility/#21-try-it-on-real-data)).
+
+```bash
+# not executed here
+mkdir -p chip/{raw,ref,out} && cd chip
+E=https://www.encodeproject.org/files
+for p in ENCFF000VUW:rep1 ENCFF000VUU:rep2 ENCFF000VWV:input; do
+  curl -sL -o raw/${p#*:}.fastq.gz $E/${p%%:*}/@@download/${p%%:*}.fastq.gz
+done
+curl -sL https://genome-idx.s3.amazonaws.com/bt/GRCh38_noalt_as.zip -o ref/idx.zip && unzip -q ref/idx.zip -d ref/idx
+curl -sL https://raw.githubusercontent.com/Boyle-Lab/Blacklist/master/lists/hg38-blacklist.v2.bed.gz | zcat > ref/hg38-blacklist.v2.bed
+for s in rep1 rep2 input; do
+  bowtie2 -x ref/idx/GRCh38_noalt_as -U raw/$s.fastq.gz -p 8 --very-sensitive 2> out/$s.bowtie2.log \
+   | samtools view -u -q 30 -F 1804 - | samtools sort -@ 4 -u - | samtools markdup -r -@ 4 - out/$s.dedup.bam
+  bedtools intersect -v -a out/$s.dedup.bam -b ref/hg38-blacklist.v2.bed > out/$s.bam && samtools index out/$s.bam
+done
+```
+
+**Step 2. Call peaks per replicate and apply IDR.** A permissive threshold (`-p 1e-2`) is deliberate: IDR needs noise peaks in the tail to model them.
+
+```bash
+# not executed here
+mkdir -p out/peaks out/idr
+for s in rep1 rep2; do
+  macs3 callpeak -t out/$s.bam -c out/input.bam -f BAM -g hs -n $s -p 1e-2 --keep-dup all --outdir out/peaks
+  sort -k8,8nr out/peaks/${s}_peaks.narrowPeak > out/peaks/$s.sorted.narrowPeak
+done
+idr --samples out/peaks/rep1.sorted.narrowPeak out/peaks/rep2.sorted.narrowPeak \
+    --input-file-type narrowPeak --rank p.value --idr-threshold 0.05 \
+    --output-file out/idr/ctcf.idr --plot --log-output-file out/idr/idr.log
+wc -l out/idr/ctcf.idr
+```
+
+**Step 3. Signal tracks and a heatmap.**
+
+```bash
+# not executed here
+for s in rep1 rep2; do
+  bamCompare -b1 out/$s.bam -b2 out/input.bam --operation log2 --scaleFactorsMethod readCount \
+             --extendReads 200 --binSize 50 -p 8 -o out/$s.log2.bw
+done
+cut -f1-3 out/idr/ctcf.idr > out/idr/ctcf.bed
+computeMatrix reference-point --referencePoint center -b 2000 -a 2000 -R out/idr/ctcf.bed \
+              -S out/rep1.log2.bw out/rep2.log2.bw --skipZeros -p 8 -o out/ctcf.mat.gz
+plotHeatmap -m out/ctcf.mat.gz -o out/ctcf_heatmap.png --colorMap RdBu_r --sortUsing max
+```
+
+**Step 4. Motif enrichment with HOMER.**
+
+```bash
+# not executed here
+awk 'BEGIN{OFS="\t"} {print $1,$2,$3,"peak"NR,0,"+"}' out/idr/ctcf.idr > out/idr/ctcf.homer.bed
+findMotifsGenome.pl out/idr/ctcf.homer.bed hg38 out/homer -size 200 -mask -p 8
+head -5 out/homer/knownResults.txt | cut -f1-6
+```
+
+**Sanity checks.** (1) `idr.log` and the IDR plot should show a large block of reproducible peaks, `ctcf.idr` should hold tens of thousands of lines, and the peaks should largely overlap the ENCODE set ENCFF960ZGP (`bedtools intersect -u -a ENCFF960ZGP.bed.gz -b out/idr/ctcf.bed | wc -l`; download it from `$E/ENCFF960ZGP/@@download/ENCFF960ZGP.bed.gz`). (2) The heatmap should show a narrow band of enrichment exactly at the peak centre in both replicates and none in the flanks. (3) The top row of `knownResults.txt` should be the CTCF motif with a very small p-value; if it is not, the peaks, the genome build or the antibody are wrong. The ENCODE thresholds for replicate concordance are listed in section 3.4.
 
 ## 3. Advanced
 
@@ -130,6 +206,28 @@ ENCODE4 sets per-target standards that are worth using as default cut-offs even 
 >
 > The treated sample has more reads in total but, relative to the reference, only 40% of the control's target signal. Library-size normalisation would call them 1.2:1. Check that the spike-in itself behaves: if replicates of the same condition differ in spike-in fraction by more than about 2-fold, the reference is unreliable and the scaled result should not be trusted.
 
+**SEACR on public CUT&Tag data.** The K562 H3K27me3 CUT&Tag library (GSM3536515, run SRR8383511, 4.2 million read pairs, 174 MB) and the K562 IgG control (GSM3560264, run SRR8435051, 1.9 million pairs, 77 MB) from [GSE124557](https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc=GSE124557) are small enough for a laptop-scale run of a few minutes. Alignment settings follow the CUT&Tag data-processing protocol of the Henikoff lab; SEACR is the script `SEACR_1.3.sh` from its [GitHub repository](https://github.com/FredHutch/SEACR) (needs R). Not executed here.
+
+```bash
+# not executed here
+B=ftp.sra.ebi.ac.uk/vol1/fastq
+curl -sO https://$B/SRR838/001/SRR8383511/SRR8383511_1.fastq.gz -O https://$B/SRR838/001/SRR8383511/SRR8383511_2.fastq.gz
+curl -sO https://$B/SRR843/001/SRR8435051/SRR8435051_1.fastq.gz -O https://$B/SRR843/001/SRR8435051/SRR8435051_2.fastq.gz
+curl -sL https://hgdownload.soe.ucsc.edu/goldenPath/hg38/bigZips/hg38.chrom.sizes -o hg38.chrom.sizes
+for s in SRR8383511:k27me3 SRR8435051:igg; do
+  r=${s%%:*}; n=${s##*:}
+  bowtie2 --end-to-end --very-sensitive --no-mixed --no-discordant --phred33 -I 10 -X 700 -p 8 \
+          -x ref/idx/GRCh38_noalt_as -1 ${r}_1.fastq.gz -2 ${r}_2.fastq.gz 2> $n.log \
+   | samtools view -u -q 10 - | samtools sort -n -o $n.nsort.bam -
+  bedtools bamtobed -bedpe -i $n.nsort.bam | awk '$1==$4 && $6-$2 < 1000 {print $1"\t"$2"\t"$6}' \
+   | sort -k1,1 -k2,2n > $n.fragments.bed
+  bedtools genomecov -bg -i $n.fragments.bed -g hg38.chrom.sizes > $n.bedgraph
+done
+bash SEACR_1.3.sh k27me3.bedgraph igg.bedgraph norm relaxed k27me3     # writes k27me3.relaxed.bed
+```
+
+SEACR's arguments are the target bedGraph, the control bedGraph (or a top-fraction number such as `0.01` instead of a control), `norm` or `non` for normalising the control to the target, `stringent` or `relaxed`, and an output prefix. `relaxed` is the usual starting point for broad marks such as H3K27me3. Check: the output BED should hold regions of several kilobases (`awk '{print $3-$2}' k27me3.relaxed.bed | sort -n | awk '{a[NR]=$1} END{print a[int(NR/2)+1]}'` prints the median width), and the fragment-length histogram from `awk '{print $3-$2}' k27me3.fragments.bed` should show a mono-nucleosome peak near 150–200 bp.
+
 ### 3.6 Broad marks and domain calling
 
 Broad marks (H3K27me3, H3K36me3, H3K9me3) are better described as **domains** than peaks: signal is low but extended, and narrow-peak callers fragment a domain into pieces or miss it altogether.
@@ -142,11 +240,48 @@ Tune and report the gap size and window size, because they decide whether neighb
 
 **Differential binding with csaw windows.** [Lun and Smyth 2016](https://doi.org/10.1093/nar/gkv1191) count reads in sliding windows (width about the fragment size for sharp marks, wider for broad marks), keep windows with enough signal over the background, test the counts with edgeR's negative-binomial quasi-likelihood model, and merge adjacent significant windows into regions, combining their p-values (Simes) so that the false-discovery rate is controlled for *regions*, not windows. For composition bias, estimate TMM normalisation factors from large bins (for example 10 kb) rather than from windows near peaks; this prevents a real global change from being normalised away, unless you also supply spike-in factors.
 
+**Narrow versus broad calls on the same data.** ENCODE H3K27me3 ChIP-seq in GM12878 (ENCSR000DRX, replicate 1 = ENCFF001EXM) against its input (ENCFF001HID), aligned as in section 2.1. Not executed here.
+
+```bash
+# not executed here
+macs3 callpeak -t h3k27me3.bam -c input.bam -f BAM -g hs -n k27_narrow -q 0.05 --keep-dup all --outdir calls
+macs3 callpeak -t h3k27me3.bam -c input.bam -f BAM -g hs -n k27_broad --broad --broad-cutoff 0.1 \
+               -q 0.05 --keep-dup all --outdir calls
+for f in calls/k27_narrow_peaks.narrowPeak calls/k27_broad_peaks.broadPeak; do
+  echo $f $(wc -l < $f) "median width:" $(awk '{print $3-$2}' $f | sort -n | awk '{a[NR]=$1} END{print a[int(NR/2)+1]}')
+done
+```
+
+`--broad` links nearby narrow-peak windows into one region, tested at `--broad-cutoff` (default 0.1), while `-q` is the cut-off for the seed peaks. On a broad mark the broad call should give fewer, much wider regions than the narrow call, which breaks each domain into pieces; for a narrow mark such as H3K4me3 (ENCSR000DRY) the two should be similar.
+
 ### 3.7 Motif enrichment
 
 HOMER and MEME-ChIP ask whether a sequence motif is more common at peaks than at matched background sequence, and whether a *new* motif can be found de novo. Take sequences of fixed length (typically 200 bp for TFs, centred on the summit; use 500 bp or more for broad marks) and a background matched for GC content, because GC-rich promoters otherwise score every GC-rich motif.
 
 > **Worked example: HOMER's hypergeometric test.** There are 1,000 target peaks and 10,000 background sequences. A motif occurs in 220 targets (22%) and in 1,000 backgrounds (10%). Fold enrichment is $22\%/10\% = 2.2$. The 11,000 sequences together contain 1,220 motif hits. The probability of seeing at least 220 hits among the 1,000 targets by chance is $P = \sum_{k \ge 220} \binom{1220}{k}\binom{9780}{1000-k} / \binom{11000}{1000} = 8.8 \times 10^{-26}$ (hypergeometric tail). The p-value is extremely small, but it does not say the motif is *the* regulator: families share motifs (for example the AP-1 family), so check which paralogue is expressed, and look at motif position relative to the summit: true binding motifs peak sharply at the centre, contaminants are spread out.
+
+The hypergeometric test of the worked example above, as code (run, and it reproduces $8.8 \times 10^{-26}$):
+
+```python
+from scipy.stats import hypergeom
+
+n_target, n_bg, hits_target, hits_bg = 1000, 10000, 220, 1000
+N, K = n_target + n_bg, hits_target + hits_bg           # all sequences, all sequences with the motif
+p = hypergeom.sf(hits_target - 1, N, K, n_target)       # P(X >= 220) when drawing 1,000 of 11,000
+print(f"fold enrichment {(hits_target/n_target)/(hits_bg/n_bg):.1f}, p = {p:.2e}")   # 2.2, 8.77e-26
+```
+
+**MEME-ChIP on peak summits.** Take 200 bp centred on the summit of the CTCF IDR peaks from section 2.1 (column 10 of the IDR output is the summit offset from the peak start) and test them against JASPAR 2024 (`JASPAR2024_CORE_vertebrates_non-redundant_pfms_meme.txt`). Not executed here; MEME Suite 5.5 and a GRCh38 FASTA with `chr` names (for example the GENCODE primary assembly) assumed.
+
+```bash
+# not executed here
+awk 'BEGIN{OFS="\t"} {s=$2+$10; print $1, s-100, s+100}' out/idr/ctcf.idr > out/idr/ctcf.summits.bed
+bedtools getfasta -fi GRCh38.primary_assembly.genome.fa -bed out/idr/ctcf.summits.bed -fo out/idr/ctcf.summits.fa
+meme-chip -oc out/memechip -db JASPAR2024_CORE_vertebrates_non-redundant_pfms_meme.txt \
+          -meme-nmotifs 3 -meme-maxw 20 out/idr/ctcf.summits.fa
+```
+
+Open `out/memechip/index.html`: the top de novo motif should match CTCF, and CentriMo (part of MEME-ChIP) should show it concentrated at the centre of the sequences rather than spread across them.
 
 ### 3.8 Analysis models
 

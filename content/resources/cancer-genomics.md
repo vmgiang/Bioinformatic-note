@@ -77,6 +77,16 @@ where $S$ holds the signatures (96 × k) and $E$ the exposures (k × tumours). S
 
 TMB is mutations per megabase of sequence examined. A panel covering 1.1 Mb with 12 qualifying mutations gives $12/1.1 = 10.9$ mutations/Mb, above the 10 mutations/Mb threshold used for pembrolizumab in TMB-high solid tumours ([Marabelle et al. 2020](https://doi.org/10.1016/S1470-2045%2820%2930445-9)). TMB is not comparable across panels without calibration: footprint, germline filtering and which variants count all change it.
 
+### 1.7 Public datasets for practice
+
+| Dataset | Accession | What it is | Size | Good for |
+|---|---|---|---|---|
+| SEQC2 HCC1395 tumour and HCC1395BL normal | BioProject PRJNA489865; data and truth sets at `ftp-trace.ncbi.nlm.nih.gov/ReferenceSamples/seqc/Somatic_Mutation_WG` | Breast cancer cell line and a matched B-lymphoblastoid line, sequenced by several centres as WGS, WES and panels; truth release v1.2.1 lists 39,447 SNVs and 1,625 indels (counted from the VCFs, December 2026) | WES BAMs 3.4–35 GB each; WGS BAMs 60–110 GB; truth VCFs under 5 MB | Benchmarking somatic SNV/indel callers and filters |
+| GIAB HG008 (and HG009) | `ftp-trace.ncbi.nlm.nih.gov/ReferenceSamples/giab/data_somatic/HG008` | Pancreatic cancer cell line with matched normal tissue; multi-technology data and ongoing somatic benchmark work (see the `README_HG008.md` in that directory) | Tens to hundreds of GB; choose a sub-directory | Tumour–normal benchmarking beyond short reads |
+| TCGA-BRCA, PanCancer Atlas | cBioPortal study `brca_tcga_pan_can_atlas_2018` | 1,066 breast tumours in the sequenced sample list, with mutation, copy-number and clinical data | Queried through the API; no download | Cohort-level mutation frequencies |
+| GDC open-access somatic data | `api.gdc.cancer.gov` (data release 46.0, 10 August 2026, from the `/status` endpoint) | Masked somatic mutation (MAF) files for TCGA and other programmes | Per file, megabytes | Building your own mutation catalogue per cancer type |
+| SigProfiler example catalogue | `Samples_SBS.txt`, shipped inside the SigProfilerExtractor Python package | 21 breast cancer genomes × 96 substitution classes (the file also exists as `21_breast_WGS_substitutions.mat`) | Under 100 kB | Signature refitting and extraction in minutes |
+
 ## 2. Intermediate: the workflow
 
 {{< figure src="images/guide/g9_workflow.png" caption="**Fig. 9.3 | A tumour–normal analysis workflow.** Tumour and normal reads are aligned, deduplicated and recalibrated together (nf-core/sarek). SNVs and indels (Mutect2 with a panel of normals and a germline resource), structural variants (GRIDSS2, Manta) and copy number, purity and ploidy (ASCAT, FACETS, PURPLE) are called separately. They meet again in mutational signatures (SigProfiler; COSMIC v3.5), clonality (cancer cell fractions from VAF and copy number; PyClone-VI) and annotation (VEP), ending in clinical tiers (OncoKB, CIViC; AMP/ASCO/CAP). Schematic." >}}
@@ -99,6 +109,118 @@ TMB is mutations per megabase of sequence examined. A panel covering 1.1 Mb with
 - Clonal haematopoiesis puts somatic mutations (*DNMT3A*, *TET2*) in the "normal" blood.
 - Tumour-only sequencing leaves rare germline variants in the call set, more so for ancestries underrepresented in gnomAD.
 - A purity/ploidy fit can land on a wrong solution with all copy numbers doubled; check it against the VAF of clonal mutations.
+
+### 2.1 Try it on real data
+
+**Dataset.** SEQC2 WES replicate `FD_T_1` (HCC1395 tumour) and `FD_N_1` (HCC1395BL normal), GRCh38 (`GRCh38.d1.vd1`) BWA alignments, BioProject PRJNA489865. The two BAMs are 3.6 GB and 3.4 GB. To keep the run small, only chr20 and chr22 are sliced out of the remote files: within those two chromosomes the exome targets (covered by the SEQC2 exome BED) and the high-confidence regions contain 69 truth SNVs; the whole exome has 1,159 (counted from the v1.2.1 SNV truth VCF, December 2026). Assumed tools: GATK 4.6, samtools 1.19, bcftools 1.19, bedtools 2.31. Assumed machine: 8 cores, 32 GB, about 15 GB of free disk; the downloads are about 6.5 GB (reference 2.9 GB, gnomAD resource 3.2 GB, slices a few hundred MB) and the calling takes roughly 20–40 minutes. None of the commands below were executed here: check every output against the sanity checks.
+
+**Step 1: download references and truth.**
+
+```bash
+B=https://ftp-trace.ncbi.nlm.nih.gov/ReferenceSamples/seqc/Somatic_Mutation_WG
+G=https://storage.googleapis.com/gatk-best-practices/somatic-hg38
+mkdir -p ref truth slices && cd ref
+wget $B/technical/reference_genome/GRCh38/GRCh38.d1.vd1.{fa,fa.fai,dict}
+wget $G/af-only-gnomad.hg38.vcf.gz{,.tbi} $G/1000g_pon.hg38.vcf.gz{,.tbi} \
+     $G/small_exac_common_3.hg38.vcf.gz{,.tbi}
+wget $B/technical/reference_genome/Exome_Target_bed/S07604624_Covered_human_all_v6_plus_UTR.liftover.to.hg38.bed6.gz
+cd ../truth
+wget $B/release/latest/high-confidence_sSNV_in_HC_regions_v1.2.1.vcf.gz \
+     $B/release/latest/High-Confidence_Regions_v1.2.bed
+```
+
+**Step 2: slice two chromosomes from the remote BAMs.** The index files are named `*.bai` (without `.bam`), so they are downloaded and passed explicitly with `-X`.
+
+```bash
+cd ../slices
+for S in T N; do
+  wget $B/data/WES/WES_FD_${S}_1.bwa.dedup.bai
+  samtools view -b -X $B/data/WES/WES_FD_${S}_1.bwa.dedup.bam \
+      WES_FD_${S}_1.bwa.dedup.bai chr20 chr22 > FD_${S}.bam
+  samtools index FD_${S}.bam
+done
+# sample names (SM tags) are needed by Mutect2
+NSM=$(samtools view -H FD_N.bam | grep -m1 '^@RG' | tr '\t' '\n' | sed -n 's/^SM://p')
+echo "normal sample name: $NSM"
+```
+
+**Step 3: call and filter (tumour–normal, PoN, germline resource, orientation bias, contamination).**
+
+```bash
+R=../ref/GRCh38.d1.vd1.fa; G=../ref
+gatk Mutect2 -R $R -I FD_T.bam -I FD_N.bam -normal "$NSM" \
+  --germline-resource $G/af-only-gnomad.hg38.vcf.gz \
+  --panel-of-normals $G/1000g_pon.hg38.vcf.gz \
+  --f1r2-tar-gz f1r2.tar.gz -L chr20 -L chr22 -O unfiltered.vcf.gz
+gatk LearnReadOrientationModel -I f1r2.tar.gz -O read-orientation-model.tar.gz
+for S in T N; do
+  gatk GetPileupSummaries -I FD_$S.bam -V $G/small_exac_common_3.hg38.vcf.gz \
+    -L chr20 -L chr22 -O $S.pileups.table
+done
+gatk CalculateContamination -I T.pileups.table -matched N.pileups.table \
+  -O contamination.table
+gatk FilterMutectCalls -R $R -V unfiltered.vcf.gz \
+  --contamination-table contamination.table \
+  --ob-priors read-orientation-model.tar.gz -O filtered.vcf.gz
+```
+
+**Step 4: score against the truth set.** The evaluation region is the intersection of the exome targets, the SEQC2 high-confidence regions and the two chromosomes.
+
+```bash
+zcat ../ref/S07604624*.bed6.gz | cut -f1-3 \
+  | bedtools intersect -a - -b ../truth/High-Confidence_Regions_v1.2.bed \
+  | awk '$1=="chr20" || $1=="chr22"' | sort -k1,1 -k2,2n > eval.bed
+bcftools view -f PASS -v snps -T eval.bed filtered.vcf.gz -Oz -o calls.snv.vcf.gz
+bcftools view -v snps -T eval.bed ../truth/high-confidence_sSNV_in_HC_regions_v1.2.1.vcf.gz \
+  -Oz -o truth.snv.vcf.gz
+bcftools index -t calls.snv.vcf.gz; bcftools index -t truth.snv.vcf.gz
+bcftools isec -p isec calls.snv.vcf.gz truth.snv.vcf.gz
+FP=$(grep -vc '^#' isec/0000.vcf); FN=$(grep -vc '^#' isec/0001.vcf)
+TP=$(grep -vc '^#' isec/0002.vcf)
+echo "TP=$TP FP=$FP FN=$FN"
+awk -v tp=$TP -v fp=$FP -v fn=$FN 'BEGIN{printf "precision %.3f recall %.3f\n", tp/(tp+fp), tp/(tp+fn)}'
+```
+
+**Step 5: cohort context from cBioPortal.** This block was run (December 2026) and prints the sequenced-sample count and mutation frequencies for three genes in TCGA-BRCA.
+
+```python
+import requests, pandas as pd
+API = "https://www.cbioportal.org/api"
+study = "brca_tcga_pan_can_atlas_2018"
+prof, slist = f"{study}_mutations", f"{study}_sequenced"
+n = len(requests.get(f"{API}/sample-lists/{slist}/sample-ids").json())
+rows = []
+for sym, eid in {"TP53": 7157, "PIK3CA": 5290, "CDH1": 999}.items():
+    m = requests.get(f"{API}/molecular-profiles/{prof}/mutations",
+        params={"sampleListId": slist, "entrezGeneId": eid,
+                "projection": "SUMMARY"}).json()
+    rows.append((sym, len({x["sampleId"] for x in m}), len(m)))
+df = pd.DataFrame(rows, columns=["gene", "mutated_samples", "mutations"])
+df["freq_pct"] = (100 * df.mutated_samples / n).round(1)
+print(n); print(df)
+```
+
+**Step 6: refit COSMIC signatures on a public catalogue.** The 21-genome breast cancer catalogue ships inside SigProfilerExtractor; SigProfilerAssignment refits it against COSMIC v3.4. Installed with `pip install SigProfilerAssignment SigProfilerExtractor` (run in December 2026, two worker processes, a few minutes).
+
+```python
+from SigProfilerAssignment import Analyzer as Analyze
+from SigProfilerExtractor import sigpro as sig
+import pandas as pd
+
+matrix = sig.importdata("matrix")          # Samples_SBS.txt, 96 rows x 21 samples
+Analyze.cosmic_fit(matrix, "sbs_fit", input_type="matrix", genome_build="GRCh37",
+                   cosmic_version=3.4, make_plots=False)
+act = pd.read_csv("sbs_fit/Assignment_Solution/Activities/Assignment_Solution_Activities.txt",
+                  sep="\t", index_col=0)    # samples x signatures
+print(act.sum().sort_values(ascending=False).head(5))
+```
+
+In the run, the largest total activities were SBS13 (about 44,700 mutations), SBS2 (40,600), SBS5 (29,000) and SBS3 (22,700): the two APOBEC signatures, the clock-like SBS5 and the homologous-recombination-deficiency signature SBS3, which is the pattern expected in breast cancer (section 1.5). For de novo extraction of new signatures replace `cosmic_fit` with `sig.sigProfilerExtractor("matrix", "sbs_extract", matrix, minimum_signatures=1, maximum_signatures=5)`; this takes much longer and needs many samples to be stable (not executed here).
+
+**Sanity checks.**
+
+- Step 4: `TP + FN` should be close to 69 (the truth SNVs in the evaluation region). Recall is limited by the exome depth of this replicate; a recall near zero means a contig-naming or sample-name mismatch, not a weak caller. Report precision and recall for SNVs only: the indel truth set needs its own evaluation (left-aligned, normalised).
+- Step 5 output at the time of writing: 1,066 sequenced samples; *TP53* in 347 samples (32.6%), *PIK3CA* in 347 (32.6%), *CDH1* in 130 (12.2%).
 
 ## 3. Advanced
 
@@ -198,6 +320,65 @@ The false-positive count barely changes (about 275 to 290 per 100,000) because i
 **Which to choose.** For SNV calling at low VAF use a beta-binomial or learned model (not a plain binomial); for clones, run a Dirichlet-process or variational mixture on CCFs after copy number is fixed; for signatures, use NMF only for discovery with at least dozens of samples and refit against COSMIC with non-negative least squares for single tumours.
 
 > **Worked example: why the beta-binomial matters.** At depth 60 and a true error rate of 0.002, the chance of at least 3 ALT reads under a binomial is $2.5 \times 10^{-4}$. Allow the error rate to vary between sites as Beta(0.2, 99.8) (same mean 0.002, concentration 100), and the same probability becomes $5.9 \times 10^{-3}$, 24 times higher. Over a 30 Mb exome-sized target that is the difference between a handful and thousands of false candidates, which is why the panel of normals and an overdispersed noise model matter.
+
+### 3.10 Code: cancer cell fraction with an explicit multiplicity
+
+Section 1.2 gave $\mathrm{CCF} = \mathrm{VAF}\,[p\,CN_t + 2(1-p)]/(p\,m)$ and section 1.4 the multiplicity $m$ (copies carrying the mutation). In practice $m$ is unknown; a common choice is the integer $1 \le m \le CN_t$ whose expected VAF makes the observed ALT count most likely, with CCF then capped at 1. This runs as is (NumPy and SciPy).
+
+```python
+import numpy as np
+from scipy.stats import binom
+
+def expected_vaf(p, cn_t, m):
+    return p * m / (p * cn_t + 2 * (1 - p))
+
+def ccf_best_multiplicity(alt, depth, p, cn_t):
+    ms = np.arange(1, max(cn_t, 1) + 1)
+    loglik = binom.logpmf(alt, depth, expected_vaf(p, cn_t, ms))
+    m = int(ms[np.argmax(loglik)])
+    ccf = (alt / depth) * (p * cn_t + 2 * (1 - p)) / (p * m)
+    return m, min(ccf, 1.0)
+
+# purity 0.6, tumour copy number 4, 19 ALT reads of 100
+print([round(expected_vaf(0.6, 4, m), 3) for m in (1, 2, 3)])   # [0.187, 0.375, 0.562]
+print(ccf_best_multiplicity(19, 100, 0.6, 4))                   # (1, 1.0)
+```
+
+The expected VAFs for $m = 1, 2, 3$ match the 0.19, 0.38, 0.56 of section 1.4. An observed VAF of 0.19 at a 4-copy locus is best explained by one mutant copy, with CCF about 1: a clonal mutation that arose after the gain. Choosing $m$ by maximum likelihood is a point estimate; PyClone-VI instead keeps the uncertainty in $m$ and in CCF.
+
+### 3.11 Code: why a plain binomial under-counts false candidates
+
+The beta-binomial example in section 3.9 can be reproduced with SciPy. The mean error rate is 0.002 in both models; only the between-site spread differs.
+
+```python
+from scipy.stats import binom, betabinom
+
+depth, err, conc = 60, 0.002, 100
+p_binom = binom.sf(2, depth, err)                              # P(ALT >= 3)
+p_bb = betabinom.sf(2, depth, err * conc, (1 - err) * conc)    # Beta(0.2, 99.8)
+print(f"binomial {p_binom:.2e}  beta-binomial {p_bb:.2e}  ratio {p_bb / p_binom:.0f}")
+# binomial 2.51e-04  beta-binomial 5.95e-03  ratio 24
+```
+
+Output (run, December 2026): $2.51\times10^{-4}$ and $5.95\times10^{-3}$, a ratio of 24, the same as the worked example in section 3.9.
+
+### 3.12 Code: microsatellite instability with MSIsensor-pro
+
+This is the workflow behind the MSI score of section 3.7. Flags follow the MSIsensor-pro documentation; not executed here, so confirm with `msisensor-pro --help` for your version.
+
+```bash
+# 1. list microsatellite sites once per reference (homopolymers and short repeats)
+msisensor-pro scan -d GRCh38.d1.vd1.fa -o microsatellites.list
+
+# 2a. tumour with matched normal
+msisensor-pro msi -d microsatellites.list -n normal.bam -t tumor.bam -o msi_pair
+
+# 2b. tumour only, against a baseline built from normals of the SAME assay
+msisensor-pro baseline -d microsatellites.list -i normals_config.txt -o baseline_dir
+msisensor-pro pro -d baseline_dir/microsatellites.list_baseline   # file name inside baseline_dir may differ by version -t tumor.bam -o msi_tonly
+```
+
+The first lines of the output file give the number of evaluated sites, the number of unstable sites and the percentage (the score of the worked example in 3.7). Interpret it only against a threshold calibrated on your capture kit, and report purity beside it.
 
 ## 4. Future directions (2024–2026)
 

@@ -118,6 +118,19 @@ At an allele number of 1,400,000 (the exome part of gnomAD v4 has up to 1,461,89
 
 Do the same check *within each genetic ancestry group*, not on the global frequency. A variant with 20 copies in 50,000 East Asian chromosomes ($4 \times 10^{-4}$) fails this test even if its global frequency of $10^{-5}$ passes it. Section 3.3 returns to this.
 
+### 1.6 Public datasets for practice
+
+All of these are open downloads (sizes checked December 2026). They are enough to rehearse the whole workflow without any patient data.
+
+| Dataset | Accession | What it is | Size | Good for |
+|---|---|---|---|---|
+| ClinVar VCF, GRCh38 | `ftp.ncbi.nlm.nih.gov/pub/clinvar/vcf_GRCh38/clinvar.vcf.gz` (file date 2026-11-29) | One record per variant with aggregate classification (`CLNSIG`), review status (`CLNREVSTAT`), gene and consequence | 202 MB | Prior assertions; star-level filtering (section 2.4) |
+| ClinVar `variant_summary.txt.gz` | `ftp.ncbi.nlm.nih.gov/pub/clinvar/tab_delimited/variant_summary.txt.gz` | Tab-delimited table, one row per variant per assembly, with disease names and submitter counts | 459 MB | Counting conflicts and VUS by gene (section 3.11) |
+| gnomAD v4.1 exomes, sites VCF | `gs://gcp-public-data--gnomad/release/4.1/vcf/exomes/gnomad.exomes.v4.1.sites.chr22.vcf.bgz` (also under `https://storage.googleapis.com/`) | Allele counts by genetic ancestry group; one file per chromosome | 5.06 GB for chr22 | Frequency filters, BA1/BS1/PM2 (sections 1.5 and 3.3); for a single variant use the GraphQL API instead |
+| ClinGen gene–disease validity and dosage sensitivity | `search.clinicalgenome.org/kb/gene-validity/download` (CSV); `ftp.clinicalgenome.org/ClinGen_gene_curation_list_GRCh38.tsv` | Curated gene–disease classifications; haploinsufficiency and triplosensitivity scores per gene | 1.1 MB; 0.25 MB | Step 8 of section 2.1; CNV scoring (section 3.6) |
+| Human Phenotype Ontology annotations | `purl.obolibrary.org/obo/hp/hpoa/phenotype.hpoa` | Disease-to-HPO-term annotations | 36 MB | Phenotype-driven ranking (section 3.7) |
+| Exomiser CLI and data | `data.monarchinitiative.org/exomiser/latest/` (listing in December 2026: `exomiser-cli-14.0.0-distribution.zip`, `2406_hg38.zip`, `2406_phenotype.zip`) | Phenotype-driven variant ranking; the distribution ships a Pfeiffer syndrome example (*FGFR2*) | 76 MB program; 23.5 GB hg38 data; 6.2 GB phenotype data | Practising section 3.7 on a case with a known answer; newer releases may exist, so match the program and data versions |
+
 ## 2. Intermediate: the workflow
 
 ### 2.1 From phenotype to report
@@ -157,6 +170,92 @@ Sequencing quality thresholds (depth, genotype quality, allele balance) are not 
 - Count each piece of evidence once: PP3 is not combined with PVS1, and rarity should not be counted again through PP4.
 - A VUS is a result, not a failure. Report it with the evidence that would move it (an RNA study, a second family) and put it on a reanalysis schedule.
 
+### 2.4 Try it on real data
+
+**Goal.** From the public ClinVar release, count how many assertions would count as reliable (pathogenic or likely pathogenic with at least two stars), check which of them lie in genes with ClinGen gene–disease validity, and then annotate one well-known variant end to end (ClinVar, Ensembl VEP, gnomAD). The variant is HBB c.79G>A (p.Glu27Lys, the haemoglobin E allele, rs33950507, GRCh38 11:5226943 C>T), a well-known haemoglobinopathy allele in Southeast Asia, which makes it a good test of the advice to look at the highest-frequency group.
+
+**Data and machine.** Four files from section 1.6: ClinVar GRCh38 VCF (202 MB) and its index, ClinGen gene–disease validity CSV (1.1 MB) and dosage TSV (0.25 MB). Python 3.10 or later with `pysam` 0.22 or later and `requests`. Any laptop works; streaming the 4.6 million ClinVar records used about 15 MB of memory (steps 2 and 3 were run on 8 December 2026 against the 2026-11-29 release; the ClinVar pass took about 30 s of CPU time and 4 min of wall time on a shared, network-backed disk).
+
+**Step 1: download.**
+
+```bash
+mkdir -p clinvar_demo && cd clinvar_demo
+BASE=https://ftp.ncbi.nlm.nih.gov/pub/clinvar/vcf_GRCh38
+wget -q $BASE/clinvar.vcf.gz $BASE/clinvar.vcf.gz.tbi
+wget -q -O dosage.tsv https://ftp.clinicalgenome.org/ClinGen_gene_curation_list_GRCh38.tsv
+wget -q -O validity.csv https://search.clinicalgenome.org/kb/gene-validity/download
+```
+
+**Step 2: summarise ClinVar and join the ClinGen tables.** Save as `summarise.py` and run `python3 -I summarise.py`.
+
+```python
+import csv, gzip
+from collections import Counter
+
+STARS = {"practice_guideline": 4, "reviewed_by_expert_panel": 3,
+         "criteria_provided,_multiple_submitters,_no_conflicts": 2,
+         "criteria_provided,_single_submitter": 1}
+PLP = {"Pathogenic", "Likely_pathogenic", "Pathogenic/Likely_pathogenic"}
+
+# genes with a Definitive, Strong or Moderate ClinGen gene-disease curation
+with open("validity.csv", newline="") as fh:
+    valid = {r[0] for r in csv.reader(fh) if len(r) > 6 and r[6] in {"Definitive", "Strong", "Moderate"}}
+# genes with haploinsufficiency score 3 (sufficient evidence)
+with open("dosage.tsv") as fh:
+    hi3 = {r[0] for r in csv.reader(fh, delimiter="\t") if r and not r[0].startswith("#") and r[4] == "3"}
+
+n, sig, plp = 0, Counter(), Counter()
+with gzip.open("clinvar.vcf.gz", "rt") as fh:
+    for line in fh:
+        if line[0] == "#":
+            continue
+        info = dict(kv.split("=", 1) for kv in line.split("\t", 8)[7].split(";") if "=" in kv)
+        n += 1
+        sig[info.get("CLNSIG", "")] += 1
+        if info.get("CLNSIG") in PLP and STARS.get(info.get("CLNREVSTAT"), 0) >= 2:
+            plp[info.get("GENEINFO", "").split(":")[0]] += 1   # first gene listed
+
+print("records:", n, "| top classes:", sig.most_common(4))
+print("P/LP, >=2 stars:", sum(plp.values()), "in", len(plp), "genes")
+print("  in genes with Definitive/Strong/Moderate validity:", sum(v for g, v in plp.items() if g in valid))
+print("ClinGen HI score 3 genes:", len(hi3), "| with a P/LP >=2-star record:", len(hi3 & set(plp)))
+```
+
+**Step 3: annotate one variant.** Save as `hbe.py` in the same folder.
+
+```python
+import pysam, requests
+
+chrom, pos, ref, alt = "11", 5226943, "C", "T"      # GRCh38; rs33950507, HBB c.79G>A
+
+for line in pysam.TabixFile("clinvar.vcf.gz").fetch(chrom, pos - 1, pos):      # 1. ClinVar
+    f = line.split("\t")
+    if f[3] == ref and f[4] == alt:
+        info = dict(kv.split("=", 1) for kv in f[7].split(";") if "=" in kv)
+        print("ClinVar:", info["CLNSIG"], "|", info["CLNREVSTAT"])
+
+vep = requests.post("https://rest.ensembl.org/vep/human/region",                # 2. Ensembl VEP
+                    json={"variants": [f"{chrom} {pos} . {ref} {alt} . . ."], "hgvs": 1, "mane": 1},
+                    headers={"Accept": "application/json"}, timeout=60).json()[0]
+for t in vep["transcript_consequences"]:
+    if t.get("mane_select"):
+        print("VEP:", t["transcript_id"], t["consequence_terms"], t["hgvsc"], t["hgvsp"])
+
+q = '{ variant(variantId: "11-5226943-C-T", dataset: gnomad_r4) { exome { ac an populations { id ac an } } } }'
+ex = requests.post("https://gnomad.broadinstitute.org/api", json={"query": q}, timeout=60).json()["data"]["variant"]["exome"]
+print("gnomAD v4 exomes global AF: %.5f" % (ex["ac"] / ex["an"]))                # 3. gnomAD
+for p in ex["populations"]:
+    if p["id"] in ("eas", "sas", "nfe", "afr"):
+        print("  ", p["id"], p["ac"], p["an"], "%.5f" % (p["ac"] / p["an"]))
+```
+
+**What to expect (as run in December 2026; counts change with each monthly release).**
+
+- Step 2 reads 4,621,475 records; about 2.39 million are `Uncertain_significance` and 1.14 million `Likely_benign`, which is the typical shape of ClinVar. 105,756 records are pathogenic or likely pathogenic with at least two stars, of which 94,133 (89%) fall in genes with a Definitive, Strong or Moderate ClinGen curation. The dosage file lists 1,542 genes, 425 with haploinsufficiency score 3, and 417 of those 425 have at least one such ClinVar record.
+- Step 3 prints `Pathogenic | criteria_provided,_multiple_submitters,_no_conflicts`; the MANE Select transcript ENST00000335295 with `c.79G>A` and `p.Glu27Lys`; and a gnomAD exome allele frequency of 0.00020 globally, 0.00225 in South Asian (194 of 86,248 chromosomes), 0.00058 in East Asian (23 of 39,690) and 0.00001 in non-Finnish European (8 of 1,111,578) groups.
+- Reading the result: the variant is far below any BA1 or BS1 threshold even in its highest-frequency group, so frequency does not argue against it, yet the gnomAD East Asian group is not a Southeast Asian reference and says little about Vietnamese frequency. This is the gap that local references such as VN1K fill (section 3.10).
+- If the numbers differ by a few percent from those above, the release has changed; if step 3 fails with an HTTP error, the public APIs are rate limited, so wait a minute and re-run.
+
 ## 3. Advanced
 
 ### 3.1 ClinGen refinements of the 2015 rules
@@ -188,6 +287,25 @@ Developers' cut-offs ("deleterious above 0.5") say nothing about evidence streng
 3. Tools trained on ClinVar can leak: calibrate on variants held out from training.
 4. In 300 probands with suspected rare disease, the median proband had 75.5 rare missense variants in disease genes, of which a median of one reached PP3 strong ([Stenton et al. 2024](https://doi.org/10.1016/j.gim.2024.101213)); applied to clinically reported missense VUS, recalibrated predictors reclassified a median of only about 5% ([Dubé et al. 2026](https://doi.org/10.1016/j.gimo.2026.104395)).
 
+The banding in the table is easy to apply in code. This function returns the evidence label and points for a REVEL score using the bounds of Bergquist et al. above (the gaps between bands are closed at the upper bound, and the lowest band is "moderate or stronger" because the table lists only its upper edge):
+
+```python
+# (upper bound, label, points) for REVEL, from the table above
+REVEL = [(0.183, "BP4 moderate or stronger", -2), (0.290, "BP4 supporting", -1),
+         (0.643, "indeterminate", 0), (0.772, "PP3 supporting", 1),
+         (0.878, "PP3 moderate", 2), (0.931, "PP3 (3-point band)", 3), (1.0, "PP3 strong", 4)]
+
+def revel_evidence(score):
+    for upper, label, points in REVEL:
+        if score <= upper:
+            return label, points
+
+for s in (0.05, 0.25, 0.50, 0.70, 0.80, 0.90, 0.95):
+    print(s, *revel_evidence(s))
+```
+
+Run here, it prints, in order, BP4 moderate or stronger (−2), BP4 supporting (−1), indeterminate (0), PP3 supporting (+1), PP3 moderate (+2), the 3-point band (+3) and PP3 strong (+4). A REVEL of 0.50, a value near the 0.5 cut-off often used as a default, contributes nothing.
+
 ### 3.3 Population frequency logic
 
 Frequency evidence has two directions. High frequency argues against a rare dominant or fully penetrant disease (BA1, BS1, the test of section 1.5). Absence argues weakly for pathogenicity (PM2 at supporting), and the weakness is a sampling problem.
@@ -207,6 +325,22 @@ Practical rules:
 - Use the *highest* ancestry-group frequency for exclusion criteria, and require enough alleles in that group (BA1 guidance asks for a large dataset).
 - gnomAD v4 draws most of its exomes from European-ancestry cohorts, so European-ancestry numbers are large; a "singleton" in European groups is not equally informative for other groups.
 - If the patient's ancestry has no matching group, say so in the report; it weakens PM2 and BA1 evidence alike.
+
+The tolerated allele count in section 1.5 is a one-line Poisson quantile. This reproduces the worked example (expected count 8.75, tolerated count 14) and applies it to two observed counts:
+
+```python
+from scipy.stats import poisson
+
+prevalence, contribution, penetrance, allele_number = 1 / 5000, 0.05, 0.8, 1_400_000
+af_max = prevalence * 0.5 * contribution / penetrance          # 6.25e-06
+expected = af_max * allele_number                              # 8.75 copies
+k_max = int(poisson.ppf(0.95, expected))                       # smallest k with P(X <= k) >= 0.95
+print(af_max, expected, k_max, poisson.cdf(13, expected), poisson.cdf(14, expected))
+for observed in (3, 40):
+    print(observed, "BS1 candidate" if observed > k_max else "compatible with the disease")
+```
+
+It prints `6.25e-06 8.75 14`, the two cumulative probabilities (0.938 and 0.966, unrounded), then "compatible" for 3 copies and "BS1 candidate" for 40. To apply it per ancestry group, replace `allele_number` with that group's allele number from gnomAD and take the highest result.
 
 ### 3.4 Segregation and de novo evidence
 
@@ -245,6 +379,19 @@ Variants far from an exon boundary, including missense and synonymous changes, c
 - If an RNA assay shows the effect (section 3.9), use that evidence (PS3) and drop PP3.
 
 Example from Vietnam: a Vietnamese osteogenesis imperfecta cohort had the *P3H1* variant c.1170+5G\>C in 12 of 14 families with *P3H1* variants, about 10.3% of 146 patients ([Zhytnik et al. 2022](https://doi.org/10.3390/genes13030407)). A +5 position lies outside the ±1,2 dinucleotides, so such a variant is classified from splice prediction, frequency and functional or clinical evidence rather than from PVS1 alone.
+
+To annotate a VCF with the splice and missense scores used above, run Ensembl VEP with the SpliceAI and REVEL plugins. The plugin arguments are those documented in the plugin files (Ensembl VEP plugins, release 115); the score files are not distributed with VEP: download the SpliceAI precomputed scores and the REVEL table from their authors and index the REVEL table with tabix as described in the plugin header.
+
+```bash
+# not executed here: needs a VEP cache, FASTA and the two score files
+vep -i case.vcf.gz --vcf --offline --cache --assembly GRCh38 \
+    --fasta GRCh38.primary_assembly.fa --hgvs --mane \
+    --plugin SpliceAI,snv=spliceai_scores.raw.snv.hg38.vcf.gz,indel=spliceai_scores.raw.indel.hg38.vcf.gz,cutoff=0.1 \
+    --plugin REVEL,file=new_tabbed_revel.tsv.gz \
+    -o case.vep.vcf
+```
+
+`cutoff=0.1` keeps SpliceAI scores of 0.1 or more, so both the BP4 and the PP3 thresholds of Walker et al. can be read from the `SpliceAI_pred` field (delta scores for acceptor gain, acceptor loss, donor gain and donor loss). Variants at the ±1 and ±2 positions still go through the PVS1 decision tree, not through this score.
 
 ### 3.6 Copy-number variants
 

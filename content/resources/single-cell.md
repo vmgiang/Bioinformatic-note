@@ -45,6 +45,17 @@ Three donors, two conditions, 500 T cells per sample: 3,000 cells.
 
 {{< figure src="images/guide/g4_pseudobulk_null.png" caption="**Fig. 4.3 | Treating cells as replicates inflates false positives.** *P*-value distributions for 1,000 simulated genes with no effect of condition but with donor and sample variation. **a**, A Wilcoxon test with cells as replicates (1,500 versus 1,500 cells) calls 69% of genes at *P* < 0.05. **b**, A paired test on pseudobulk counts calls 5%, as expected under the null. Dashed lines, the uniform distribution expected under the null. Data are simulated." >}}
 
+### 1.4 Public datasets to practise on
+
+| Dataset | Accession | What it is | Size | Good for |
+|---|---|---|---|---|
+| PBMC 3k (10x Genomics) | `pbmc3k_filtered_gene_bc_matrices.tar.gz` on cf.10xgenomics.com | Peripheral blood mononuclear cells (PBMCs) from one healthy donor, hg19 gene annotation: 2,700 cells, 32,738 genes | 7.6 MB | The first Scanpy or Seurat run; seven or eight clear immune clusters |
+| PBMC 10k multiome (10x Genomics) | `pbmc_granulocyte_sorted_10k` (Chromium Next GEM Single Cell Multiome ATAC + Gene Expression) | One-nucleus RNA and ATAC from a healthy donor; the filtered matrix has 11,898 cells, 36,601 genes and 143,887 peaks | 192 MB filtered matrix; 2.4 GB ATAC fragment file | Multi-modal QC and integration (Section 3.1) |
+| IFN-β PBMCs ([Kang et al. 2018](https://doi.org/10.1038/nbt.4042)) | GEO GSE96583 | Pooled PBMCs from lupus patients and controls, demultiplexed by genotype, with and without interferon-β stimulation (about 15,000 cells in the interferon experiment) | 76 MB raw archive | Pseudobulk testing with donors as replicates (Section 1.3), and batch integration |
+| Combinatorial Perturb-seq ([Norman et al. 2019](https://doi.org/10.1126/science.aax4438)) | GEO GSE133344 | CRISPRa screen in K562 cells of single and paired gene activations; 111,445 cell barcodes in the guide-identity table, 290 guide combinations, 8 lanes | 1.1 GB filtered matrix; 10.8 GB raw archive; 2 MB guide-identity table | Guide assignment, double perturbations, additive baselines |
+| Genome-scale Perturb-seq ([Replogle et al. 2022](https://doi.org/10.1016/j.cell.2022.05.013)) | figshare.plus 20029387 (DOI 10.25452/figshare.plus.20029387.v1) | K562 and RPE1 CRISPRi screens as single-cell and pseudobulk AnnData files; the K562 essential-gene pseudobulk file has 2,285 perturbation populations and 8,563 genes | 80 MB (K562 essential, pseudobulk); 10.7 GB single-cell version; 65.8 GB genome-wide single-cell version | Knockdown efficiency and perturbation effects without handling millions of cells |
+| Mouse ES cell CRISPR knockout screen ([Koike-Yusa et al. 2014](https://doi.org/10.1038/nbt.2800)) | ENA ERP003292 (PRJEB4038); runs ERR376998 and ERR376999 | Pooled genome-wide knockout screen read out by guide counts (no single-cell step): plasmid library against embryonic stem cells | 573 MB for the two runs (10.1 and 10.3 million reads) | MAGeCK from FASTQ to gene ranks (Section 3.6) |
+
 ## 2. Intermediate: tool landscape
 
 | Task | Recommended | Benchmark or reference |
@@ -65,6 +76,81 @@ The best single reference is [Heumos et al. 2023](https://doi.org/10.1038/s41576
 
 **Differential abundance.** A change in the proportion of a cell type between conditions is not a change in expression and needs its own test. Cell-type proportions are compositional (they sum to one), so a rise in one type forces others to fall. propeller tests proportions with a linear model on transformed fractions; Milo tests abundance in overlapping neighbourhoods of the k-nearest-neighbour graph, without requiring clusters.
 
+### 2.1 Try it on real data
+
+**Dataset.** The 10x Genomics "3k PBMCs from a healthy donor" matrix, `pbmc3k_filtered_gene_bc_matrices.tar.gz` (7.6 MB; 2,700 cells, 32,738 genes, hg19 annotation). It is small enough to run on a laptop and is the dataset behind the standard Scanpy and Seurat tutorials, so published cluster counts and markers can be compared with yours. The steps below were executed with Scanpy 1.13.0 and AnnData 0.14.0 on Python 3.13 (a shared 2-core container with 7 GB RAM took about 12 minutes including the Wilcoxon marker test; an unloaded 4-core laptop should need a few minutes).
+
+**Step 1. Download.**
+
+```bash
+mkdir -p pbmc3k && cd pbmc3k
+wget -q https://cf.10xgenomics.com/samples/cell/pbmc3k/pbmc3k_filtered_gene_bc_matrices.tar.gz
+tar xzf pbmc3k_filtered_gene_bc_matrices.tar.gz     # filtered_gene_bc_matrices/hg19/{matrix.mtx,genes.tsv,barcodes.tsv}
+python -m pip install scanpy igraph
+```
+
+**Step 2. QC, normalisation, clustering and markers with Scanpy.**
+
+```python
+import scanpy as sc
+adata = sc.read_10x_mtx("filtered_gene_bc_matrices/hg19", var_names="gene_symbols")
+adata.var_names_make_unique()
+adata.var["mt"] = adata.var_names.str.startswith("MT-")
+sc.pp.calculate_qc_metrics(adata, qc_vars=["mt"], percent_top=None, log1p=False, inplace=True)
+sc.pp.filter_cells(adata, min_genes=200)
+sc.pp.filter_genes(adata, min_cells=3)
+adata = adata[(adata.obs.n_genes_by_counts < 2500) & (adata.obs.pct_counts_mt < 5)].copy()
+adata.layers["counts"] = adata.X.copy()                  # keep raw counts for scVI or pseudobulk
+sc.pp.normalize_total(adata, target_sum=1e4); sc.pp.log1p(adata)
+sc.pp.highly_variable_genes(adata, n_top_genes=2000, flavor="seurat")
+sc.pp.pca(adata, n_comps=30)                             # uses the highly variable genes by default
+sc.pp.neighbors(adata, n_neighbors=15, n_pcs=20)
+sc.tl.leiden(adata, resolution=0.5, flavor="igraph", n_iterations=2, directed=False)
+sc.tl.umap(adata)
+sc.tl.rank_genes_groups(adata, "leiden", method="wilcoxon")
+adata.write_h5ad("pbmc3k_processed.h5ad")
+```
+
+**Step 3. The same chain in Seurat** (not executed here; the function names follow the Seurat PBMC 3k tutorial).
+
+```r
+library(Seurat)
+counts <- Read10X("filtered_gene_bc_matrices/hg19/")
+pbmc <- CreateSeuratObject(counts, min.cells = 3, min.features = 200)
+pbmc[["percent.mt"]] <- PercentageFeatureSet(pbmc, pattern = "^MT-")
+pbmc <- subset(pbmc, subset = nFeature_RNA > 200 & nFeature_RNA < 2500 & percent.mt < 5)
+pbmc <- NormalizeData(pbmc) |> FindVariableFeatures(nfeatures = 2000) |> ScaleData() |> RunPCA()
+pbmc <- FindNeighbors(pbmc, dims = 1:10) |> FindClusters(resolution = 0.5) |> RunUMAP(dims = 1:10)
+markers <- FindAllMarkers(pbmc, only.pos = TRUE)
+```
+
+**Step 4. A multi-modal file.** The 10k multiome matrix holds RNA and ATAC peaks in one `.h5`, distinguished by the `feature_types` column. Reading and splitting it needs several GB of RAM (executed here only as far as printing the shapes; the QC and clustering of this file ran out of memory on the 7 GB test container).
+
+```python
+url = "https://cf.10xgenomics.com/samples/cell-arc/2.0.0/pbmc_granulocyte_sorted_10k/pbmc_granulocyte_sorted_10k_filtered_feature_bc_matrix.h5"
+# wget -q <url>   (192 MB)
+mdata = sc.read_10x_h5("pbmc_granulocyte_sorted_10k_filtered_feature_bc_matrix.h5", gex_only=False)
+print(mdata.shape, mdata.var["feature_types"].value_counts().to_dict())
+# (11898, 180488) {'Peaks': 143887, 'Gene Expression': 36601}
+rna  = mdata[:, mdata.var["feature_types"] == "Gene Expression"].copy()
+atac = mdata[:, mdata.var["feature_types"] == "Peaks"].copy()
+```
+
+**Step 5. A perturbation file.** The pseudobulk K562 essential-gene screen of [Replogle et al. 2022](https://doi.org/10.1016/j.cell.2022.05.013) is 80 MB and gives the "target gene expression falls" control of Section 3.5 without loading a million cells (executed here).
+
+```python
+# wget -O K562_essential_raw_bulk_01.h5ad https://ndownloader.figshare.com/files/35773070
+import anndata as ad
+a = ad.read_h5ad("K562_essential_raw_bulk_01.h5ad")
+print(a.shape)                                            # (2285, 8563): perturbation populations x genes
+is_nt = a.obs.index.str.contains("non-targeting")
+t = a.obs.loc[~is_nt, "fold_expr"].dropna()
+print(is_nt.sum(), len(t), round(t.median(), 3), round((t < 0.5).mean(), 3))
+# 109 non-targeting populations, 2134 targeting populations with a value, 0.173, 0.887
+```
+
+**Sanity checks.** After Step 2 the object has 2,638 cells and 13,714 genes (the same numbers as the Seurat tutorial, because the filters are the same), from 2,700 cells and 32,738 genes at the start. Before filtering the median cell has 817 genes, 2,197 UMIs and 2.0% mitochondrial reads. With the settings above the Leiden step gave seven clusters of 365, 1,084, 345, 524, 149, 159 and 12 cells; counts shift slightly between Scanpy and igraph versions, so expect seven or eight clusters rather than these exact sizes. The top Wilcoxon markers should identify the cell types: CCL5, NKG7 and IL32 (cytotoxic T cells); LDHB and RPS12 (naive and memory CD4 T cells); CD74, CD79A and HLA-DRA (B cells); LYZ, S100A9 and CST3 (CD14 monocytes); LST1, FCER1G and FCGR3A (FCGR3A-positive monocytes); NKG7, GNLY and GZMB (natural killer cells); and a 12-cell cluster of platelets (GNG11, SDPR). If the cluster count is far from this, check that `adata.X` was log-normalised before `highly_variable_genes` and that mitochondrial genes were found (`adata.var["mt"].sum()` is 13 in this annotation).
+
 ## 3. Advanced
 
 ### 3.1 Multi-modal integration
@@ -73,9 +159,49 @@ The best single reference is [Heumos et al. 2023](https://doi.org/10.1038/s41576
 - **MultiVI / totalVI** (scvi-tools) model both modalities jointly and handle cells with only one.
 - **MOFA+** finds factors shared across modalities and factors specific to one.
 
+A minimal scVI integration of two PBMC datasets from different chemistries, using the calls of the scvi-tools harmonisation tutorial (scvi-tools needs raw counts in a layer and a batch column; not executed here, the container had no GPU stack installed).
+
+```python
+import anndata as ad, scanpy as sc, scvi
+a1 = sc.read_10x_mtx("filtered_gene_bc_matrices/hg19", var_names="gene_symbols"); a1.var_names_make_unique()                # PBMC 3k
+a2 = sc.read_10x_h5("pbmc_10k_v3_filtered_feature_bc_matrix.h5"); a2.var_names_make_unique()         # PBMC 10k v3
+adata = ad.concat([a1, a2], label="batch", keys=["pbmc3k", "pbmc10k_v3"], join="inner")             # shared gene symbols
+adata.layers["counts"] = adata.X.copy()
+sc.pp.normalize_total(adata); sc.pp.log1p(adata)
+sc.pp.highly_variable_genes(adata, n_top_genes=2000, batch_key="batch", subset=True, flavor="seurat")
+scvi.model.SCVI.setup_anndata(adata, layer="counts", batch_key="batch")
+model = scvi.model.SCVI(adata, n_layers=2, n_latent=30, gene_likelihood="nb")
+model.train()
+adata.obsm["X_scVI"] = model.get_latent_representation()
+sc.pp.neighbors(adata, use_rep="X_scVI"); sc.tl.umap(adata)
+```
+
+The 10k v3 file is `https://cf.10xgenomics.com/samples/cell-exp/3.0.0/pbmc_10k_v3/pbmc_10k_v3_filtered_feature_bc_matrix.h5` (37.5 MB). Check the result by colouring the UMAP by `batch` (the two should overlap within each cell type) and by a marker such as `CD3E` or `MS4A1` (the cell types should still be separate); both checks are needed, as Fig. 4.4 warns. With labels in `adata.obs["cell_type"]` and a placeholder category `"Unknown"` for unlabeled cells, `scvi.model.SCANVI.from_scvi_model(model, adata=adata, labels_key="cell_type", unlabeled_category="Unknown")` followed by `.train(max_epochs=20, n_samples_per_label=100)` gives the label-aware version.
+
 ### 3.2 Single-cell eQTLs
 
 OneK1K ([Yazar et al. 2022](https://doi.org/10.1126/science.abf3041)) profiled peripheral blood cells from 982 donors and mapped eQTLs in 14 immune cell types; many were specific to one cell type and invisible in bulk blood. The design is pooled: 1.27 million cells from many donors per lane, demultiplexed by genotype. Analysis is pseudobulk per donor and cell type, then a standard eQTL model. Colocalise a GWAS locus with the eQTL in the right cell type, not with a bulk-tissue average.
+
+Pseudobulk aggregation is one call in Scanpy, followed by the donor-aware model from Section 1.3 in DESeq2. The aggregation call and the DESeq2 model were executed on PBMC 3k with random donor and condition labels (a null, so the test found 0 genes at an adjusted *P* below 0.05, as it should); replace the labels by the real sample columns of a multi-donor dataset such as GSE96583.
+
+```python
+import scanpy as sc
+# adata.layers["counts"] holds raw counts; adata.obs has "donor", "condition" and "cell_type"
+sub = adata[adata.obs["cell_type"] == "CD4 T"]
+pb = sc.get.aggregate(sub, by=["donor", "condition"], func="sum", layer="counts")
+pb.to_df(layer="sum").T.to_csv("pb_counts.csv")        # genes x pseudobulk samples
+pb.obs.to_csv("pb_coldata.csv")                        # donor, condition, n_obs_aggregated
+```
+
+```r
+library(DESeq2)
+cts <- read.csv("pb_counts.csv", row.names = 1); cd <- read.csv("pb_coldata.csv", row.names = 1)
+cd$donor <- factor(cd$donor); cd$condition <- relevel(factor(cd$condition), ref = "ctrl")
+dds <- DESeqDataSetFromMatrix(round(as.matrix(cts)), colData = cd, design = ~ donor + condition)
+dds <- dds[rowSums(counts(dds) >= 10) >= 3, ]
+dds <- DESeq(dds)
+results(dds, contrast = c("condition", "stim", "ctrl"))
+```
 
 ### 3.3 Scale
 
@@ -136,6 +262,31 @@ Atlases now exceed tens of millions of cells. Use the CZ CELLxGENE Census for pu
 >
 > The same model gives posteriors of 0.0008 for 2 UMIs, 0.046 for 4, 0.279 for 5, 0.756 for 6, 0.995 for 8 and 0.9994 for 9. With a 0.9 cut-off the call switches between 6 and 7 UMIs; a hard threshold of 5 would call the 5-UMI cell (posterior 0.279) a carrier and contaminate the perturbed group. In practice, use negative binomial components when counts are over-dispersed and fit them on the guide's own count distribution.
 
+The posterior of the worked example, and an EM fit of the same two-component Poisson mixture to simulated guide counts, in Python (executed here with NumPy and SciPy).
+
+```python
+import numpy as np
+from scipy.stats import poisson
+
+def guide_posterior(c, lam0=1.5, lam1=12.0, pi=0.3):
+    s = pi * poisson.pmf(c, lam1); b = (1 - pi) * poisson.pmf(c, lam0)
+    return s / (s + b)
+print({c: round(float(guide_posterior(c)), 4) for c in [2, 4, 5, 6, 7, 8, 9]})
+# {2: 0.0008, 4: 0.0461, 5: 0.2789, 6: 0.7557, 7: 0.9612, 8: 0.995, 9: 0.9994}
+
+rng = np.random.default_rng(1)                                  # simulate 5000 cells, 30% carrying the guide
+carrier = rng.random(5000) < 0.3
+x = np.where(carrier, rng.poisson(12, 5000), rng.poisson(1.5, 5000))
+pi, l0, l1 = 0.5, 0.5, 5.0                                      # EM: E step, then M step
+for _ in range(200):
+    r = pi * poisson.pmf(x, l1) / (pi * poisson.pmf(x, l1) + (1 - pi) * poisson.pmf(x, l0))
+    pi, l1, l0 = r.mean(), (r * x).sum() / r.sum(), ((1 - r) * x).sum() / (1 - r).sum()
+print(round(pi, 3), round(l0, 2), round(l1, 2))                 # 0.304 1.52 12.0
+print(int((r > 0.9).sum()), int(carrier.sum()), int(((r > 0.9) & ~carrier).sum()))   # 1453 called, 1519 true, 5 false
+```
+
+At a posterior cut-off of 0.9 the fit recovers the simulated parameters and calls 1,453 of the 1,519 true carriers with 5 false calls: the cut-off trades a few missed carriers for clean perturbed groups.
+
 **Escaping cells and Mixscape.** Even with a correct guide call, not every cell shows a phenotype: the edit may be in-frame, the target may be expressed at a low level, or the protein may persist. Averaging such "escapers" with true knockouts dilutes the signal. Mixscape ([Papalexi et al. 2021](https://doi.org/10.1038/s41588-021-00778-2)) computes a perturbation signature per cell (the difference from its nearest non-targeting neighbours), fits a mixture of "perturbed" and "non-perturbed" to the signature scores, and labels each guide-carrying cell as knockout (KO) or non-perturbed (NP). Differential expression and downstream analyses are then run on KO cells only. Check that the non-targeting guides themselves are not assigned a KO fraction, and that the KO fraction rises with the expected knockdown strength.
 
 **Testing the effect.** Four common approaches:
@@ -146,6 +297,24 @@ Atlases now exceed tens of millions of cells. Use the CZ CELLxGENE Census for pu
 - *Deep generative models* (CPA, [Lotfollahi et al. 2023](https://doi.org/10.15252/msb.202211517); GEARS, [Roohani et al. 2024](https://doi.org/10.1038/s41587-023-01905-6)) that extrapolate to unseen combinations. The double-perturbation dataset of [Norman et al. 2019](https://doi.org/10.1126/science.aax4438) is the standard test.
 
 > **Worked example: energy distance in one dimension.** Let $X = \{1, 2, 3\}$ (control expression) and $Y = \{3, 4, 5\}$ (perturbed). The 9 cross pairs have absolute differences $\{2,3,4,1,2,3,0,1,2\}$, sum 18, so $E\lVert X - Y \rVert = 18/9 = 2$. Within $X$, the 9 pairs (including self-pairs) have differences $\{0,1,2,1,0,1,2,1,0\}$, sum 8, so $E\lVert X - X' \rVert = 8/9 = 0.889$; the same holds for $Y$. Then $D = 2 \times 2 - 0.889 - 0.889 = 2.222$. A permutation test shuffles the six labels and recomputes $D$; if only a small fraction of shuffles reach 2.222, the perturbation changed the distribution.
+
+Energy distance with a permutation test takes a few lines of SciPy (executed here; the one-dimensional example above returns 2.222).
+
+```python
+import numpy as np
+from scipy.spatial.distance import cdist
+
+def edist(X, Y):                                      # D(X, Y) = 2E|X-Y| - E|X-X'| - E|Y-Y'|
+    return 2 * cdist(X, Y).mean() - cdist(X, X).mean() - cdist(Y, Y).mean()
+
+def edist_test(X, Y, n_perm=999, seed=0):             # X, Y: cells x PCs (perturbed, control)
+    rng = np.random.default_rng(seed); Z = np.vstack([X, Y]); n = len(X)
+    obs = edist(X, Y)
+    null = [edist(Z[p[:n]], Z[p[n:]]) for p in (rng.permutation(len(Z)) for _ in range(n_perm))]
+    return obs, (1 + sum(v >= obs for v in null)) / (n_perm + 1)
+
+print(round(edist(np.array([[1.], [2.], [3.]]), np.array([[3.], [4.], [5.]])), 3))   # 2.222
+```
 
 **Pitfalls.** Guide-level variation (a weak guide gives a weak knockdown) is invisible if you pool guides blindly; check at least two guides per gene. Confounding by lane, cell-cycle state, and the number of guide UMIs per cell inflates false positives. For CRISPRi screens, verify that the target gene's own expression falls, which is the built-in positive control.
 
@@ -169,6 +338,22 @@ Pooled screens without single-cell readout use guide *abundance* as the phenotyp
 - **Gini index** of the guide count distribution: $G = \frac{2 \sum_i i\, x_{(i)}}{n \sum_i x_{(i)}} - \frac{n + 1}{n}$ for counts sorted ascending. $G = 0$ means every guide has equal counts and $G \to 1$ means a few guides dominate. For counts $\{0, 0, 10, 20, 30, 40, 50, 100, 250, 500\}$ the Gini index is 0.68 and 20% of guides are zero; a library of ten guides with 100 reads each has $G = 0$. A high Gini in the plasmid or day-0 sample warns of skewed representation; in the late sample it can reflect genuine selection or a bottleneck.
 - **Coverage**: aim for several hundred cells per guide at transduction and at every passage, otherwise random loss ("genetic drift") mimics dropout.
 - **Positive and negative controls**: core-essential genes should deplete and non-targeting guides should not; the area under the ROC curve of essential versus non-essential genes is a standard quality metric. For CRISPR-Cas9, copy-number-amplified regions deplete guides through multiple cuts, so correct for copy number in cancer lines.
+
+A complete MAGeCK run from FASTQ on public data (executed here with MAGeCK 0.5.9.5 on Python 3.13). The data are the mouse embryonic stem cell knockout screen of [Koike-Yusa et al. 2014](https://doi.org/10.1038/nbt.2800), ENA study ERP003292: ERR376998 is the plasmid library (10.1 million reads) and ERR376999 the cells after selection (10.3 million reads), 573 MB of FASTQ in total. The library file `yusa_library.csv` (87,437 guides) comes from the MAGeCK library collection (`yusa_library.csv.zip`, https://sourceforge.net/projects/mageck/files/libraries/).
+
+```bash
+wget -q https://ftp.sra.ebi.ac.uk/vol1/fastq/ERR376/ERR376998/ERR376998.fastq.gz \
+        https://ftp.sra.ebi.ac.uk/vol1/fastq/ERR376/ERR376999/ERR376999.fastq.gz
+gunzip ERR376998.fastq.gz ERR376999.fastq.gz
+unzip yusa_library.csv.zip
+mageck count -l yusa_library.csv -n escneg --sample-label "plasmid,ESC1" \
+    --fastq ERR376998.fastq ERR376999.fastq           # guide counts: escneg.count.txt, escneg.countsummary.txt
+mageck test -k escneg.count.txt -t ESC1 -c plasmid -n esccp   # RRA: esccp.gene_summary.txt, esccp.sgrna_summary.txt
+head -6 esccp.gene_summary.txt | cut -f1,2,5,6,7,8      # id, guides, neg|fdr, neg|rank, neg|goodsgrna, neg|lfc
+sort -t$'\t' -k12,12n esccp.gene_summary.txt | head -3 | cut -f1,11,12   # most positively selected (pos|fdr, pos|rank)
+```
+
+Library quality control (`escneg.countsummary.txt`) gave 85.4% of plasmid reads and 82.3% of cell reads mapped to the 87,437 guides, zero-count guides of 210 (plasmid) and 4,590 (cells), and Gini indices of 0.117 and 0.201. The Gini index rises after selection, as expected when depleted guides drop out. The test, which took about 2 minutes on the shared test container, called 212 of 19,148 genes as negatively selected at an FDR below 0.05. The top five by rank were GTF2B, RPS5, KIF18B, RPL19 and PSMD3 (neg|fdr 0.00035), core transcription, ribosome and mitosis genes that should be essential in any proliferating cell, which is the positive control. In the positive direction two genes passed FDR 0.05, ZFP945 and TRP53 (the mouse p53 gene; losing it favours growth), each with pos|fdr 0.037. The `count` step, including decompression, took about 10 minutes on the same container; the column order of columns in `gene_summary.txt` differs between MAGeCK versions, so select columns by header name in scripts.
 
 ### 3.7 Long-read single-cell and lineage tracing
 

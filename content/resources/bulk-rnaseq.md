@@ -70,6 +70,16 @@ The method assumes that **most genes do not change**. If a treatment raises tota
 
 edgeR's TMM compares each sample with a reference sample through log-ratios $M_g = \log_2\!\big[(x_{g1}/N_1)/(x_{g2}/N_2)\big]$ and average log-expression $A_g$. It trims the 30% most extreme $M$ values and the 5% most extreme $A$ values, and takes a weighted mean of the remaining $M_g$ as the log scaling factor. Same assumption, different robust estimator.
 
+### 1.6 Public datasets to practise on
+
+| Dataset | Accession | What it is | Size | Good for |
+|---|---|---|---|---|
+| airway ([Himes et al. 2014](https://doi.org/10.1371/journal.pone.0099625)) | GEO GSE52778; SRA SRP033351; Bioconductor package `airway` | Human airway smooth muscle cells from 4 donors, each untreated or treated with dexamethasone, albuterol or both; 16 paired-end HiSeq 2000 runs | 31.9 GB of FASTQ for all 16 runs (about 2 GB per run); the Bioconductor package holds a ready count table for the 8 untreated and dexamethasone samples | A paired design (`~ cell + dex`), a first DESeq2 and fgsea run, and a strong positive control (glucocorticoid-responsive genes) |
+| Yeast, 48 replicates ([Schurch et al. 2016](https://doi.org/10.1261/rna.053959.115)) | ENA ERP004763 (PRJEB5348) | *S. cerevisiae* wild type against a *snf2* knockout, 48 biological replicates per condition, each sequenced in 7 lanes (672 runs) | 54.7 GB of FASTQ in 672 runs, about 80 MB per run | Replicate number and power, calibration of tests, with a genome small enough for a laptop |
+| GEUVADIS ([Lappalainen et al. 2013](https://doi.org/10.1038/nature12531)) | ArrayExpress E-GEUV-1; ENA ERP001942 (PRJEB3366) | mRNA-seq of lymphoblastoid cell lines from 1000 Genomes individuals (465 samples, 667 runs) | 1.27 TB of FASTQ in total; use a handful of runs, or the processed files listed on the ArrayExpress page | Many samples and population structure; expression QTL and sample-size questions (Section 3.3) |
+| recount3 ([Wilks et al. 2021](https://doi.org/10.1186/s13059-021-02533-6)) | Bioconductor package `recount3`; project IDs such as SRP009615 | Public human and mouse RNA-seq re-quantified with one pipeline and served as `RangedSummarizedExperiment` objects, with GTEx among its sources | Downloaded per study, so the size depends on the study | Starting from counts for any published study without running alignment |
+| ARCHS4 ([Lachmann et al. 2018](https://doi.org/10.1038/s41467-018-03751-6)) | `human_gene_v2.5.h5` from the ARCHS4 download page | Gene-level counts for public human RNA-seq samples, quantified with kallisto and stored as one HDF5 file | 47.9 GB for the human gene file | Pulling a gene's expression across thousands of public samples; too large for a first exercise |
+
 ## 2. Intermediate: the standard workflow
 
 {{< figure src="images/guide/g3_workflow.png" caption="**Fig. 3.2 | A standard bulk RNA-seq workflow.** After trimming and quality control (fastp, FastQC), reads are either aligned with STAR, giving BAM files for quality control (RSeQC, Qualimap) and for splicing, variant and allele-specific analyses, or quantified directly with Salmon. Transcript estimates are summarised to genes with tximport, modelled with DESeq2, edgeR or limma-voom, and followed by MA and volcano plots with shrunken fold changes and gene-set analysis. nf-core/rnaseq runs STAR and Salmon together and collects all quality control in one MultiQC report. Schematic." >}}
@@ -146,6 +156,103 @@ Use both only through nf-core/rnaseq (STAR then Salmon): you get BAM-based QC an
 
 **Decision rule.** Use alignment-based counts when a BAM is needed anyway (variant calling, allele-specific expression, fusion calling) and isoforms do not matter. Use Salmon plus tximport as the default for DE, and always for transcript-level questions. Check strandedness (Salmon `--libType A` infers it; featureCounts needs `-s 0/1/2` set correctly, and a wrong value silently halves or empties counts).
 
+### 2.4 Try it on real data
+
+**Dataset.** GSE52778 (SRA project SRP033351; [Himes et al. 2014](https://doi.org/10.1371/journal.pone.0099625)): primary human airway smooth muscle cells from four donors, each left untreated or treated for 18 hours with dexamethasone (a glucocorticoid), albuterol, or both. There are 16 paired-end Illumina HiSeq 2000 runs (63-base reads in the ENA FASTQ files), 31.9 GB of FASTQ in total. The exercise uses the eight untreated and dexamethasone runs and the first 2 million read pairs of each, about 1.7 GB to download. The design is paired by donor (`~ cell + dex`). Dexamethasone gives a built-in positive control: CRISPLD2 (the gene in the paper's title), DUSP1, KLF15, FKBP5, PER1, TSC22D3 and ZBTB16 are all listed as significant in the authors' own Cufflinks table (GEO supplementary file `GSE52778_Dex_vs_Untreated_gene_exp.diff.gz`, checked December 2026) and should be strongly up-regulated in your result.
+
+| Run | Donor (`cell`) | `dex` |
+|---|---|---|
+| SRR1039508, SRR1039509 | N61311 | untrt, trt |
+| SRR1039512, SRR1039513 | N052611 | untrt, trt |
+| SRR1039516, SRR1039517 | N080611 | untrt, trt |
+| SRR1039520, SRR1039521 | N061011 | untrt, trt |
+
+**Machine and versions.** Linux, 8 cores, 32 GB RAM, about 10 GB of disk. fastp 0.23 or later, Salmon 1.10, R 4.3 or later with Bioconductor DESeq2 1.42, tximport 1.30, airway, fgsea and msigdbr. Fast route: skip to Step 4b, which needs only R and takes minutes. Full route: Steps 1 to 4a.
+
+**Step 1. Download the subset** (streams the first 8 million FASTQ lines, i.e. 2 million read pairs, of each mate and retries if the connection drops).
+
+```bash
+mkdir -p airway_demo/fastq && cd airway_demo
+for run in SRR1039508 SRR1039509 SRR1039512 SRR1039513 SRR1039516 SRR1039517 SRR1039520 SRR1039521; do
+  for mate in 1 2; do
+    f=fastq/${run}_${mate}.fastq.gz
+    until [ "$(zcat $f 2>/dev/null | wc -l)" -eq 8000000 ]; do   # retry until complete
+      curl -s --retry 3 "https://ftp.sra.ebi.ac.uk/vol1/fastq/${run:0:6}/00${run: -1}/$run/${run}_${mate}.fastq.gz" \
+        | zcat 2>/dev/null | head -n 8000000 | gzip > $f
+    done
+  done
+done
+```
+
+**Step 2. Trim and QC** (fastp, about 5 minutes on 8 cores, estimated).
+
+```bash
+mkdir -p trimmed
+for run in SRR1039508 SRR1039509 SRR1039512 SRR1039513 SRR1039516 SRR1039517 SRR1039520 SRR1039521; do
+  fastp -i fastq/${run}_1.fastq.gz -I fastq/${run}_2.fastq.gz \
+        -o trimmed/${run}_1.fq.gz -O trimmed/${run}_2.fq.gz \
+        -w 8 -j trimmed/${run}.fastp.json -h trimmed/${run}.fastp.html
+done
+```
+
+**Step 3. Reference and quantification** (GENCODE release 46, GRCh38; any recent release works). The decoy-aware index follows the Salmon documentation: genome sequences are appended to the transcriptome so that reads from unannotated genomic loci are not forced onto a transcript.
+
+```bash
+base=https://ftp.ebi.ac.uk/pub/databases/gencode/Gencode_human/release_46
+wget -q $base/gencode.v46.transcripts.fa.gz $base/GRCh38.primary_assembly.genome.fa.gz
+grep '^>' <(zcat GRCh38.primary_assembly.genome.fa.gz) | cut -d ' ' -f 1 | sed 's/>//' > decoys.txt
+cat gencode.v46.transcripts.fa.gz GRCh38.primary_assembly.genome.fa.gz > gentrome.fa.gz
+salmon index -t gentrome.fa.gz -d decoys.txt -i salmon_idx --gencode -p 8   # not executed here
+
+# transcript -> gene -> symbol table from the FASTA headers (ENST|ENSG|...|symbol|...)
+zcat gencode.v46.transcripts.fa.gz | grep '^>' \
+  | awk -F'|' '{sub(">","",$1); print $1"\t"$2"\t"$6}' > tx2gene_sym.tsv
+cut -f1,2 tx2gene_sym.tsv > tx2gene.tsv
+
+for run in SRR1039508 SRR1039509 SRR1039512 SRR1039513 SRR1039516 SRR1039517 SRR1039520 SRR1039521; do
+  salmon quant -i salmon_idx -l A -p 8 --gcBias --seqBias \
+    -1 trimmed/${run}_1.fq.gz -2 trimmed/${run}_2.fq.gz -o quants/$run
+done
+```
+
+**Step 4a. Gene-level counts and DESeq2** (from the Salmon output of Step 3).
+
+```r
+library(tximport); library(DESeq2)
+runs <- data.frame(
+  run  = c("SRR1039508","SRR1039509","SRR1039512","SRR1039513","SRR1039516","SRR1039517","SRR1039520","SRR1039521"),
+  cell = rep(c("N61311","N052611","N080611","N061011"), each = 2),
+  dex  = rep(c("untrt","trt"), times = 4))
+files <- setNames(file.path("quants", runs$run, "quant.sf"), runs$run)
+tx2gene <- read.delim("tx2gene.tsv", header = FALSE, col.names = c("tx", "gene"))
+txi <- tximport(files, type = "salmon", tx2gene = tx2gene)        # gene counts + length offset
+dds <- DESeqDataSetFromTximport(txi, colData = runs, design = ~ cell + dex)
+dds$dex <- relevel(factor(dds$dex), ref = "untrt")
+dds <- dds[rowSums(counts(dds) >= 10) >= 4, ]                     # keep genes with >= 10 reads in >= 4 samples
+dds <- DESeq(dds)
+res <- results(dds, contrast = c("dex", "trt", "untrt"), alpha = 0.05)
+summary(res)
+```
+
+**Step 4b. Fast route: the same model on the full-depth counts shipped with the `airway` package.** (executed here with R 4.3.3, DESeq2 1.42.0, airway 1.22.0)
+
+```r
+library(DESeq2); library(airway)
+data(airway)                                   # RangedSummarizedExperiment, 8 samples
+dds <- DESeqDataSet(airway, design = ~ cell + dex)
+dds$dex <- relevel(dds$dex, ref = "untrt")
+dds <- dds[rowSums(counts(dds) >= 10) >= 4, ]
+dds <- DESeq(dds)
+res <- results(dds, contrast = c("dex", "trt", "untrt"), alpha = 0.05)
+summary(res)
+vsd <- vst(dds, blind = TRUE)
+plotPCA(vsd, intgroup = c("dex", "cell"))      # PC1 should separate dex from untreated
+```
+
+**Sanity checks.** With the `airway` counts (Step 4b) the filter keeps 16,139 genes, and `summary(res)` reports 2,190 genes up (14%) and 1,891 down (12%) at an adjusted *P* below 0.05, 4,081 genes in total, with no outliers and 313 genes (1.9%) removed by independent filtering. PC1 of the variance-stabilised data explains about 40% of the variance and separates treated from untreated samples; PC2 (23%) tracks donor, mainly N080611. Positive controls: DUSP1 has a log₂ fold change of 2.9, KLF15 4.5, PER1 3.2, FKBP5 4.0, CRISPLD2 2.6 and ZBTB16 7.3, all with adjusted *P* below 10⁻²⁵. In the 2-million-pair subset (Step 4a) expect the same genes at the top with fewer significant genes overall, because each sample keeps only 5 to 9% of its reads; if the top hits are not glucocorticoid genes, check the sample table first (a swapped `dex` label is the usual cause). Salmon should report the library type `IU` (unstranded, paired-end, inward) in `quants/<run>/lib_format_counts.json`; another type, or a low mapping rate, points to the wrong reads or the wrong index.
+
+> **Tested here (December 2026).** Executed: Step 4b end to end (about 2 minutes on a shared 2-core container); the airway-based code of Sections 3.1 to 3.5; and, on the first 0.5 million read pairs of SRR1039508, fastp 1.4.0 (980,414 of 1,000,000 reads kept, 98.0%), `salmon index --gencode` on a one-sixth subset of the GENCODE v46 transcripts (42,532 sequences, 6 minutes), `salmon quant -l A --gcBias --seqBias` with Salmon 1.10.0 (3 minutes; 305,844 of 490,207 fragments, 62%, mapped to that partial index; library type `IU`) and `tximport` on the result (25,037 genes). Not executed here: the full decoy-aware index, and Step 4a on all eight subsets. The download loop was exercised on one run and needed several retries on the test network, which is why Step 1 checks the line count.
+
 ## 3. Advanced
 
 ### 3.1 The negative binomial model
@@ -162,6 +269,20 @@ The dispersion $\alpha_g$ is the key quantity. With three to six replicates, a g
 
 > **Worked example: a Wald test.** A gene has $\widehat{\mathrm{LFC}} = 1.2$ with standard error 0.35. Then $z = 1.2/0.35 = 3.43$ and $p = 2\Phi(-3.43) = 6 \times 10^{-4}$. Whether that survives depends on how many genes were tested (next section).
 
+The model above is what `DESeq()` fits in three explicit steps. Running them separately shows where each piece of the theory sits (executed here on the `airway` counts from Section 2.4, DESeq2 1.42.0).
+
+```r
+dds <- estimateSizeFactors(dds)                    # median-of-ratios size factors s_j
+dds <- estimateDispersions(dds)                    # gene-wise estimates -> trend -> shrunken (MAP) alpha_g
+plotDispEsts(dds)                                  # the Fig. 3.4b picture, from real data
+dds <- nbinomWaldTest(dds)                         # Wald test for each coefficient
+res <- results(dds, name = "dex_trt_vs_untrt", alpha = 0.05)
+resLFC <- lfcShrink(dds, coef = "dex_trt_vs_untrt", type = "apeglm")   # not executed here (apeglm not installed)
+ddl <- DESeq(dds, test = "LRT", reduced = ~ cell)  # likelihood-ratio test: does dex improve on ~ cell?
+```
+
+On the `airway` data the Wald test finds 4,081 genes at an adjusted *P* below 0.05 and the likelihood-ratio test of the same term finds 4,051. The median gene-wise dispersion is 0.017 (a coefficient of variation near 13%) and the mean 0.044, far from the Poisson value of zero.
+
 limma-voom takes a different route: it transforms counts to log-CPM, estimates how the variance depends on the mean, and gives each observation a precision weight. It then uses limma's linear models with empirical-Bayes moderated variances. It handles complex designs, random effects (via `duplicateCorrelation` or dream) and large samples well.
 
 ### 3.2 Multiple testing
@@ -170,6 +291,13 @@ With 20,000 genes, 5% of them (1,000) would pass $p < 0.05$ by chance. The **Ben
 
 > **Worked example: BH.** Eight sorted p-values: 0.001, 0.008, 0.039, 0.041, 0.042, 0.060, 0.074, 0.205. Compute $p_{(i)} \cdot m / i$ with $m = 8$: 0.008, 0.032, 0.104, 0.082, 0.067, 0.080, 0.085, 0.205. Then take the running minimum from the bottom up: q = 0.008, 0.032, 0.067, 0.067, 0.067, 0.080, 0.085, 0.205. At FDR 5%, only the first two genes are called.
 
+The same arithmetic in R (executed here) reproduces the worked example:
+
+```r
+p <- c(0.001, 0.008, 0.039, 0.041, 0.042, 0.060, 0.074, 0.205)
+round(p.adjust(p, method = "BH"), 3)    # 0.008 0.032 0.067 0.067 0.067 0.080 0.085 0.205
+```
+
 DESeq2 also applies **independent filtering**: genes with counts too low to ever reach significance are removed before the correction, which increases power without breaking FDR control.
 
 {{< figure src="images/guide/g3_ma_volcano.png" caption="**Fig. 3.5 | MA and volcano plots of a differential-expression test.** Simulated experiment with 10,000 genes, 4 versus 4 samples and 10% of genes truly changed. **a**, Log₂ fold change (M) against mean log₂ normalised count (A). **b**, −log₁₀*P* against log₂ fold change. Orange, false discovery rate < 5% (197 genes). For illustration, the test is a Welch *t*-test on log₂ normalised counts with Benjamini–Hochberg correction; a negative binomial model with shrunken dispersions has more power at this sample size. Data are simulated." >}}
@@ -177,6 +305,20 @@ DESeq2 also applies **independent filtering**: genes with counts too low to ever
 ### 3.3 Large population samples
 
 [Li et al. 2022](https://doi.org/10.1186/s13059-022-02648-4) permuted labels in population-scale datasets (GTEx, TCGA, hundreds of samples) and found that DESeq2 and edgeR declared many genes significant under the null, because a few outliers violate the negative binomial assumption. The Wilcoxon rank-sum test controlled the false discovery rate. For n in the hundreds, use a rank test or limma-voom and check calibration with permutations.
+
+The permutation check is a few lines in R: shuffle the condition labels so that no gene can truly differ, then count how often each test calls a gene at $P < 0.05$. A calibrated test returns about 5%. Run it on your own `dds` when the sample size is in the hundreds; the example below uses simulated null counts so that it runs anywhere (executed here: DESeq2 called 6.3% and the Wilcoxon test 5.4% of 2,000 null genes at 40 samples).
+
+```r
+library(DESeq2)
+set.seed(1)
+d0 <- makeExampleDESeqDataSet(n = 2000, m = 40)              # replace with your own dds
+d0$condition <- factor(sample(rep(c("A", "B"), 20)))         # permuted labels = a true null
+d0 <- DESeq(d0)
+p_deseq  <- results(d0)$pvalue
+nc       <- counts(d0, normalized = TRUE)
+p_wilcox <- apply(nc, 1, function(x) wilcox.test(x ~ d0$condition)$p.value)
+c(DESeq2 = mean(p_deseq < 0.05, na.rm = TRUE), Wilcoxon = mean(p_wilcox < 0.05))
+```
 
 ### 3.4 Batch effects
 
@@ -190,6 +332,26 @@ Two families of tests ask whether a pathway, not a gene, responds:
 - **Rank-based** tests (GSEA, fgsea) use all genes ranked by a statistic and ask whether the pathway's genes sit near the top or bottom. No threshold needed.
 
 > **Worked example: ORA.** 20,000 genes tested; 1,000 called; a pathway has 200 genes, 25 of them called. Expected by chance: $1000 \times 200 / 20000 = 10$, so the enrichment is 2.5-fold. The hypergeometric probability of 25 or more is $2.3 \times 10^{-5}$. Use the genes that were actually tested as the background, not the whole genome: genes never expressed in the tissue cannot be called and inflate the apparent enrichment.
+
+A rank-based test on the `airway` result with fgsea ([Korotkevich et al. 2016](https://doi.org/10.1101/060012)) and the MSigDB Hallmark sets (executed here with fgsea 1.28.0 and msigdbr 26.1.1). The ranking statistic is the Wald statistic, which carries both effect size and precision; gene symbols come from the GENCODE table of Section 2.4 (`tx2gene_sym.tsv`) after removing the Ensembl version suffix.
+
+```r
+library(fgsea); library(msigdbr); library(data.table)
+map  <- unique(fread("tx2gene_sym.tsv", header = FALSE, col.names = c("tx", "gene", "symbol"))[
+                 , .(gene = sub("\\..*", "", gene), symbol)])
+stat <- res$stat; names(stat) <- map$symbol[match(rownames(res), map$gene)]
+stat <- stat[!is.na(names(stat)) & !is.na(stat)]
+stat <- tapply(stat, names(stat), function(x) x[which.max(abs(x))])   # one value per symbol
+ranks <- sort(unlist(as.list(stat)), decreasing = TRUE)
+h <- msigdbr(species = "Homo sapiens", collection = "H")             # argument is 'category' in msigdbr < 10
+pathways <- split(h$gene_symbol, h$gs_name)
+set.seed(42)
+fg <- fgsea(pathways = pathways, stats = ranks, minSize = 15, maxSize = 500)
+fg[order(padj)][1:5, .(pathway, size, NES, padj)]
+plotEnrichment(pathways[["HALLMARK_TNFA_SIGNALING_VIA_NFKB"]], ranks)
+```
+
+Here 15,566 genes were ranked and 18 of the 50 Hallmark sets had an adjusted *P* below 0.05; the top sets were HALLMARK_ADIPOGENESIS (NES 1.98) and HALLMARK_TNFA_SIGNALING_VIA_NFKB (NES 1.85), both positive, i.e. up with dexamethasone. Exact values change slightly with the permutation seed and the MSigDB release.
 
 ### 3.6 Isoforms and splicing
 

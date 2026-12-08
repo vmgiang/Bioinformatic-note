@@ -61,6 +61,33 @@ Fig. 19.1 shows both points: the variance grows quadratically, and a count that 
 
 {{< figure src="images/guide/g19_meanvar.png" caption="**Fig. 19.1 | Overdispersion changes what counts as surprising.** **a**, Variance against mean for the Poisson (variance = μ) and the negative binomial with dispersion α = 0.1 (variance = μ + 0.1μ²); at μ = 50 the variances are 50 and 300. **b**, Probability of each count at mean 50 under both models; shaded, the upper tail *K* ≥ 80, which has probability 5.7 × 10⁻⁵ under the Poisson and 0.058 under the negative binomial. Computed from the distributions." >}}
 
+**In code: fit the negative binomial.** Setup for every snippet in this chapter: `pip install numpy scipy statsmodels lifelines scikit-learn` (run with Python 3.13, numpy 2.5, scipy 1.18, statsmodels 0.15, lifelines 0.30, scikit-learn 1.9; each block is self-contained and uses simulated data with a fixed seed). The first part reproduces the tail probabilities of the worked example; the second fits an NB regression with a library-size offset and recovers the simulated log fold change (0.7) and dispersion (0.1).
+
+```python
+import numpy as np, statsmodels.api as sm
+from scipy import stats
+# (a) tail probability: Poisson vs NB at mu = 50, alpha = 0.1 (var = mu + alpha*mu^2)
+mu, alpha = 50, 0.1
+n = 1 / alpha                      # scipy's nbinom uses size n and p = n/(n+mu)
+print("P(K>=80) Poisson %.2e  NB %.3f" % (stats.poisson.sf(79, mu), stats.nbinom.sf(79, n, n / (n + mu))))
+# (b) fit an NB GLM with a library-size offset to simulated counts
+rng = np.random.default_rng(1)
+N = 400
+group = rng.integers(0, 2, N)                       # 0 = control, 1 = treated
+libsize = rng.uniform(0.5, 2.0, N)                  # sequencing depth factor
+mean = 20 * libsize * np.exp(0.7 * group)           # true log fold change 0.7
+y = rng.negative_binomial(n, n / (n + mean))        # true alpha = 0.1
+X = sm.add_constant(group)
+fit = sm.GLM(y, X, family=sm.families.NegativeBinomial(alpha=0.1),
+             offset=np.log(libsize)).fit()
+print(fit.params, fit.bse)                          # slope should be near 0.7
+# alpha unknown: estimate it jointly by maximum likelihood
+nb = sm.NegativeBinomial(y, X, offset=np.log(libsize)).fit(disp=0)
+print("estimated alpha:", nb.params[-1])            # near 0.1
+```
+
+Expected output: `P(K>=80) Poisson 5.67e-05  NB 0.058`; a slope near 0.71 (SE about 0.04); estimated alpha near 0.10. In `statsmodels`, `NegativeBinomial(alpha=...)` in the GLM family takes the dispersion as $\alpha$ in $\mu + \alpha\mu^2$; `sm.NegativeBinomial` (NB2) estimates it.
+
 ### 1.4 Beta-binomial: proportions that vary between samples
 
 If the success probability is itself Beta($a$, $b$) distributed, $K$ is beta-binomial. Its variance is the binomial variance times an inflation factor, with intra-class correlation $\rho = 1/(a+b+1)$:
@@ -141,6 +168,37 @@ All three are $\chi^2_1$ under the null for one parameter.
 >
 > The three statistics (17.65, 17.98, 18.14) are close, as expected at $n = 600$ with a modest effect. With a rare variant or a very unbalanced case–control ratio they diverge, and the score test needs a saddlepoint correction (SAIGE, [Zhou et al. 2018](https://doi.org/10.1038/s41588-018-0184-y)) to stay calibrated.
 
+**In code: Firth logistic regression.** For a rare variant whose carriers are all cases, ordinary maximum likelihood has no finite estimate (complete separation) and the Wald statistic is meaningless. Firth's penalty (the Jeffreys prior) adds a half-weighted hat-matrix term to the score and always gives a finite estimate. The function below is the standard modified-score iteration in 15 lines; in R the same fit is `logistf::logistf(y ~ g)`, and in large cohorts the approach is implemented in REGENIE's Firth option.
+
+```python
+import numpy as np
+def firth_logit(X, y, iters=100, tol=1e-8):
+    """Firth-penalised logistic regression (Heinze-Schemper modified score). X includes the intercept column."""
+    n, k = X.shape; b = np.zeros(k)
+    for _ in range(iters):
+        p = 1 / (1 + np.exp(-X @ b)); W = p * (1 - p)
+        XtWX = X.T @ (X * W[:, None]); inv = np.linalg.inv(XtWX)
+        h = np.einsum("ij,jk,ik->i", X, inv, X) * W          # hat-matrix diagonal
+        step = inv @ (X.T @ (y - p + h * (0.5 - p)))
+        b += step
+        if np.abs(step).max() < tol: break
+    se = np.sqrt(np.diag(np.linalg.inv(X.T @ (X * (p * (1 - p))[:, None]))))
+    return b, se
+# complete separation: every carrier is a case (rare variant, 30 carriers)
+rng = np.random.default_rng(0)
+g = np.r_[np.zeros(470), np.ones(30)]; y = np.r_[rng.binomial(1, 0.3, 470), np.ones(30)]
+X = np.column_stack([np.ones(500), g])
+b, se = firth_logit(X, y)
+print("Firth log-OR = %.2f (SE %.2f), OR = %.1f" % (b[1], se[1], np.exp(b[1])))
+import statsmodels.api as sm
+try:
+    print(sm.Logit(y, X).fit(disp=0).params)          # ordinary ML: diverges or warns under separation
+except Exception as e:
+    print("ordinary logit failed:", type(e).__name__)
+```
+
+Expected output: a finite Firth log odds ratio (about 4.7, SE about 1.5) while the ordinary fit warns of non-convergence and returns a coefficient above 20 that would grow with more iterations. The SE here is the Wald value at the penalised estimate; for a confidence interval use the profile penalised likelihood (`logistf` does this).
+
 ### 2.4 Multiple testing
 
 With $m$ tests at $p \lt 0.05$ you expect $0.05\,m$ false positives. Two error rates are in use. The **family-wise error rate** (FWER) is the chance of at least one false positive; **Bonferroni** controls it by testing at $\alpha/m$. The **false discovery rate** (FDR) is the expected fraction of false positives among the calls. The **Benjamini–Hochberg** (BH) step-up procedure ([Benjamini and Hochberg 1995](https://doi.org/10.1111/j.2517-6161.1995.tb02031.x)) sorts the p-values, finds the largest $i$ with $p_{(i)} \le (i/m)\,q$ and calls all up to it; its adjusted values are $q_{(i)} = \min_{j \ge i} \, p_{(j)}\, m / j$. The **Storey q-value** ([Storey and Tibshirani 2003](https://doi.org/10.1073/pnas.1530509100)) multiplies by an estimate of the proportion of true nulls, $\hat\pi_0 = \#\{p \gt \lambda\} / \bigl((1-\lambda)\,m\bigr)$, which is below 1 when true effects exist and so gains power.
@@ -163,6 +221,31 @@ With $m$ tests at $p \lt 0.05$ you expect $0.05\,m$ false positives. Two error r
 Fig. 19.2 draws the three thresholds on the sorted p-values.
 
 {{< figure src="images/guide/g19_multitest.png" caption="**Fig. 19.2 | Bonferroni, Benjamini–Hochberg and Storey on the same 15 p-values.** The ten smallest of the illustrative p-values of the worked example, sorted, against their rank (log scale). Grey, the Bonferroni threshold 0.05/15; blue, the BH line 0.05 *i*/15; orange, the Storey line 0.05 *i*/(15 π̂₀) with π̂₀ = 0.667. Each procedure calls every hypothesis up to the largest rank whose p-value lies below its line: 3, 4 and 5 calls. Values from the example." >}}
+
+**In code: Bonferroni, BH and Storey on 10,000 simulated tests.** 8,000 true nulls and 2,000 real effects (z about 3.5). `multipletests` gives the BH-adjusted values; the Storey estimate $\hat\pi_0$ at $\lambda = 0.5$ and the monotone q-value are written out (the R package `qvalue` does the same with a smoother over $\lambda$).
+
+```python
+import numpy as np
+from scipy.stats import norm
+from statsmodels.stats.multitest import multipletests
+rng = np.random.default_rng(5)
+m0, m1 = 8000, 2000                                   # 80% true nulls, 20% real effects
+p = np.r_[rng.uniform(size=m0), 2 * (1 - norm.cdf(rng.normal(3.5, 1, m1)))]
+is_null = np.r_[np.ones(m0, bool), np.zeros(m1, bool)]
+bh = multipletests(p, alpha=0.05, method="fdr_bh")[1]  # BH adjusted p-values
+def storey_q(p, lam=0.5):
+    m = len(p); pi0 = min(1.0, np.mean(p > lam) / (1 - lam))
+    order = np.argsort(p); q = np.empty(m)
+    q[order] = np.minimum.accumulate((pi0 * m * p[order] / np.arange(1, m + 1))[::-1])[::-1]
+    return np.minimum(q, 1), pi0
+q, pi0 = storey_q(p)
+print("pi0 estimate %.3f (truth 0.800)" % pi0)
+for name, v in [("Bonferroni", p * len(p)), ("BH", bh), ("Storey", q)]:
+    call = v < 0.05
+    print("%-10s calls %4d  false discoveries %3d (FDP %.3f)" % (name, call.sum(), (call & is_null).sum(), (call & is_null).sum() / max(call.sum(), 1)))
+```
+
+Expected output: $\hat\pi_0 = 0.799$ (truth 0.800); Bonferroni 321 calls, BH 1,713 and Storey 1,789, with realised false-discovery proportions 0.003, 0.043 and 0.053, all at or under the nominal 5% for the FDR methods.
 
 ### 2.5 Permutation tests and the bootstrap
 
@@ -205,6 +288,35 @@ The variance components give the SNP heritability $h^2 = \sigma_g^2 / (\sigma_g^
 > **Worked example: two entries of a GRM (illustrative).** Four individuals at five SNPs, with dosages (rows are individuals): 
 > (0,1,2,1,0), (1,1,2,0,0), (2,0,1,1,1), (0,2,0,1,2). The allele frequencies are $p = (0.375, 0.5, 0.625, 0.375, 0.375)$. Standardise each genotype by $(x - 2p)/\sqrt{2p(1-p)}$. Individual 1 becomes $(-1.095, 0, 1.095, 0.365, -1.095)$ and individual 2 becomes $(0.365, 0, 1.095, -1.095, -1.095)$. Their products are $-0.40, 0, 1.20, -0.40, 1.20$, which sum to 1.60, so $A_{12} = 1.60/5 = 0.32$. The diagonal is $A_{11} = (1.20 + 0 + 1.20 + 0.133 + 1.20)/5 = 0.747$. With only five SNPs these are very noisy (the same matrix gives $A_{44} = 2.0$, impossible for an outbred individual); with $10^5$ to $10^6$ SNPs, unrelated pairs sit near 0 and the diagonal near 1. Kinship thresholds and the sharing of the GRM across a large cohort are covered in [Chapter 1](../genetic-variation/).
 
+**In code: a mixed model on a GRM.** 1,000 individuals in 100 families, 2,000 SNPs; the polygenic effect is drawn from $N(0, h^2 A)$ with $h^2 = 0.5$ and recovered by REML. The trick used by GEMMA and FaST-LMM is to eigendecompose $A$ once, after which every evaluation of the likelihood is $O(N)$. This is not the leave-one-chromosome-out machinery of REGENIE or BOLT-LMM, only the model they approximate.
+
+```python
+import numpy as np
+from scipy.optimize import minimize_scalar
+rng = np.random.default_rng(2)
+N, M, h2_true = 1000, 2000, 0.5
+# genotypes with structure: 100 families of 10 siblings/cousins share a mix of founders' alleles
+pf = rng.uniform(0.1, 0.9, M)
+fam = np.repeat(rng.binomial(2, pf, (100, M)), 10, axis=0)             # family founder genotype
+G = np.where(rng.uniform(size=(N, M)) < 0.5, fam, rng.binomial(2, pf, (N, M))).astype(float)
+p = G.mean(0) / 2; Z = (G - 2 * p) / np.sqrt(2 * p * (1 - p))
+A = Z @ Z.T / M                                                          # GRM, as in the formula above
+g = rng.multivariate_normal(np.zeros(N), h2_true * A)                    # polygenic effect
+y = g + rng.normal(0, np.sqrt(1 - h2_true), N)
+# REML for y = mu + g + e with var = sg2*A + se2*I, via eigendecomposition of A (one O(N^3) step)
+lam, U = np.linalg.eigh(A); lam = np.clip(lam, 0, None); yt = U.T @ y; ones = U.T @ np.ones(N)
+def negreml(h2):                                   # profile over total variance, y standardised
+    d = h2 * lam + (1 - h2)                        # eigenvalues of V / s2
+    beta = (ones @ (yt / d)) / (ones @ (ones / d))
+    r = yt - beta * ones
+    s2 = (r @ (r / d)) / (N - 1)
+    return 0.5 * (np.sum(np.log(d)) + np.log(ones @ (ones / d)) + (N - 1) * np.log(s2))
+res = minimize_scalar(negreml, bounds=(1e-4, 1 - 1e-4), method="bounded")
+print("REML h2 = %.2f (simulated 0.50)" % res.x)
+```
+
+Expected output: `REML h2 = 0.52 (simulated 0.50)` (runs in a few seconds on a laptop; a single-seed estimate varies by about $\pm 0.05$).
+
 ### 3.2 Empirical Bayes and shrinkage
 
 Estimates from many noisy features (SNP effects, gene fold changes, dispersions) are best treated as draws from a common distribution. The **empirical Bayes** step estimates that distribution from the whole set and uses it as the prior. With a normal prior of variance $\tau^2$ and an estimate $\hat\beta$ with standard error $s$, the posterior mean and variance are
@@ -238,6 +350,24 @@ When some variables are hidden (which component a data point came from, which tr
 >
 > The point at 1.6 is the instructive one: its responsibility ends at 0.21, so it is counted as mostly, not entirely, group 0. This "soft assignment" is why EM beats hard clustering when groups overlap. EM finds a **local** maximum: run it from several starts, and watch for variance collapsing onto a single point.
 
+**In code: EM for the two-component mixture.** This reproduces the worked example: log-likelihood $-8.465$ at the start, responsibilities 0.023 to 0.991 after the first E step, and convergence to $\pi = 0.491$, $\mu_0 = 1.339$, $\mu_1 = 2.925$. For a real mixture (unknown $\sigma$, many components) use `sklearn.mixture.GaussianMixture`, which runs the same loop with several random starts.
+
+```python
+import numpy as np
+from scipy.stats import norm
+x = np.array([0.8, 1.1, 1.6, 2.6, 3.1, 3.5]); sd = 0.8
+pi, mu0, mu1 = 0.5, 1.0, 3.0
+for it in range(1, 31):
+    f0, f1 = norm.pdf(x, mu0, sd), norm.pdf(x, mu1, sd)
+    ll = np.log((1 - pi) * f0 + pi * f1).sum()                  # log-likelihood at the current parameters
+    r = pi * f1 / (pi * f1 + (1 - pi) * f0)                      # E step: responsibility of group 1
+    pi, mu1, mu0 = r.mean(), (r * x).sum() / r.sum(), ((1 - r) * x).sum() / (1 - r).sum()   # M step
+    if it in (1, 2, 3, 30): print(it, round(ll, 3), np.round(r, 3) if it == 1 else "")
+print("pi=%.3f mu0=%.3f mu1=%.3f" % (pi, mu0, mu1))
+```
+
+Expected output: log-likelihoods $-8.465, -8.298, -8.286$ at iterations 1 to 3 and $-8.282$ at iteration 30.
+
 ### 3.4 Hidden Markov models
 
 An HMM has a hidden state that changes along the genome (copy-number state, haplotype copying, chromatin state, methylation state) and an observation emitted from each state. It is specified by initial probabilities, transition probabilities (sticky states have large diagonals) and emission distributions. The **forward algorithm** computes the probability of the state at each position given the data so far: predict with the transition matrix, then multiply by the emission and renormalise.
@@ -250,6 +380,23 @@ An HMM has a hidden state that changes along the genome (copy-number state, hapl
 > 4. **Probes 4 to 6.** The posterior of loss goes $0.367, 0.612, 0.869$.
 >
 > Three probes with a clearly negative logR are still not enough to overrule a neutral state that is expected to persist (0.092 after three); six are. This is the behaviour that makes HMM segmenters robust to single noisy probes, and it is also the reason they miss very short events. The **Viterbi** algorithm replaces sums with maxima to give the single best state path, and Baum–Welch (EM) fits the parameters ([Rabiner 1989](https://doi.org/10.1109/5.18626)). The Li–Stephens model for phasing and imputation ([Chapter 1](../genetic-variation/), [Chapter 2](../t2t-pangenome/)) is an HMM whose states are reference haplotypes; ChromHMM and methylation segmenters are HMMs too ([Chapter 6](../chip-seq/), [Chapter 7](../dna-methylation/)).
+
+**In code: one forward pass.** The same six probes as the worked example. The two lines inside the loop are the whole algorithm: predict with the transition matrix, multiply by the emission density, renormalise. For fitting (Baum–Welch) and Viterbi decoding on real data use `hmmlearn` (`GaussianHMM`).
+
+```python
+import numpy as np
+from scipy.stats import norm
+mu = np.array([-0.5, 0.0, 0.4]); sd = 0.25                          # loss, neutral, gain
+T = np.array([[0.95, 0.04, 0.01], [0.01, 0.98, 0.01], [0.01, 0.04, 0.95]])   # rows = from-state
+alpha = np.array([0.05, 0.90, 0.05])                                  # initial probabilities
+logr = [0.02, -0.41, -0.30, -0.46, -0.38, -0.44]
+for t, o in enumerate(logr):
+    pred = alpha if t == 0 else alpha @ T                             # predict with the transition matrix
+    alpha = pred * norm.pdf(o, mu, sd); alpha /= alpha.sum()          # multiply by emission, renormalise
+    print("probe %d  P(loss, neutral, gain) = %s" % (t + 1, np.round(alpha, 4)))
+```
+
+Expected output: posterior of the loss state 0.006, 0.056, 0.092, 0.367, 0.612, 0.869 for probes 1 to 6, matching the hand calculation.
 
 ### 3.5 Bayesian fine-mapping and approximate Bayes factors
 
@@ -272,6 +419,20 @@ Under the **single-causal-variant assumption** in a locus, the posterior inclusi
 >
 > The sum is 431.3. The 95% credible set needs variants 1 and 2 ($0.860 + 0.137 = 0.997$). The z score of 4.0 versus 3.5 sounds like a small difference but is a 6-fold difference in Bayes factor; and the answer would change if variants 1 and 2 were in near-perfect LD, which this model cannot see on its own. Details of credible sets and LD are in [Chapter 1](../genetic-variation/).
 
+**In code: Wakefield ABF and posterior inclusion probabilities.** Four variants with prior SD 0.2 and SE 0.03, as in the worked example. The credible set is built by sorting PIPs and accumulating to 95%.
+
+```python
+import numpy as np
+beta = np.array([0.12, 0.105, 0.06, 0.02]); se = np.full(4, 0.03); W = 0.2 ** 2
+V = se ** 2; z = beta / se; r = W / (V + W)
+abf = np.sqrt(1 - r) * np.exp(z ** 2 * r / 2)                         # Wakefield (2009) approximate Bayes factor
+pip = abf / abf.sum()                                                  # single-causal-variant PIP
+order = np.argsort(-pip); n_cs = np.searchsorted(np.cumsum(pip[order]), 0.95) + 1
+print("ABF", abf.round(2), "PIP", pip.round(4), "95%% credible set = variants %s" % (order[:n_cs] + 1))
+```
+
+Expected output: ABF 370.8, 59.3, 1.05, 0.18; PIP 0.860, 0.137, 0.002, 0.0004; credible set = variants 1 and 2.
+
 ### 3.6 Meta-analysis: fixed versus random effects
 
 **Fixed-effect** meta-analysis assumes one true effect shared by all studies and combines estimates with inverse-variance weights $w_k = 1/s_k^2$ (METAL, [Willer et al. 2010](https://doi.org/10.1093/bioinformatics/btq340)). **Random-effects** meta-analysis assumes each study's true effect varies around a mean with variance $\tau^2$, and weights by $1/(s_k^2 + \tau^2)$. Heterogeneity is measured by Cochran's $Q = \sum w_k(\hat\beta_k - \hat\beta_{\text{FE}})^2$, by $I^2 = (Q - (K-1))/Q$, the share of variation beyond chance ([Higgins and Thompson 2002](https://doi.org/10.1002/sim.1186); [Higgins et al. 2003](https://doi.org/10.1136/bmj.327.7414.557)), and by the DerSimonian–Laird moment estimate
@@ -292,11 +453,48 @@ $$
 >
 > The pooled effect moves from 0.186 to 0.225, the standard error doubles, and the p-value weakens by four orders of magnitude: heterogeneity is paid for. The 95% **prediction interval** for a new cohort's true effect, $\hat\beta_{\text{RE}} \pm t_{K-2}\sqrt{\hat\tau^2 + \mathrm{SE}^2}$, is $-0.32$ to $0.77$: wide, as it should be with four studies. Use fixed-effect meta-analysis for homogeneous cohorts of one ancestry, random effects or ancestry-aware methods when $I^2$ is high, and check that heterogeneity is not due to one different imputation panel or phenotype definition.
 
+**In code: inverse-variance fixed and random-effects meta-analysis.** The four cohorts of the worked example. For many variants, vectorise the same arithmetic over arrays of effects and standard errors (METAL does this per SNP); for regression-style meta-analysis with moderators use R `metafor::rma()`.
+
+```python
+import numpy as np
+from scipy import stats
+b = np.array([0.10, 0.25, 0.18, 0.45]); se = np.array([0.05, 0.08, 0.06, 0.10]); K = len(b)
+w = 1 / se ** 2; fe = (w * b).sum() / w.sum(); se_fe = w.sum() ** -0.5
+Q = (w * (b - fe) ** 2).sum(); I2 = max(0, (Q - (K - 1)) / Q)
+tau2 = max(0, (Q - (K - 1)) / (w.sum() - (w ** 2).sum() / w.sum()))   # DerSimonian-Laird
+wr = 1 / (se ** 2 + tau2); re = (wr * b).sum() / wr.sum(); se_re = wr.sum() ** -0.5
+print("FE %.3f (SE %.4f, p %.1e)" % (fe, se_fe, 2 * stats.norm.sf(fe / se_fe)))
+print("Q %.2f (p %.3f)  I2 %.1f%%  tau2 %.4f" % (Q, stats.chi2.sf(Q, K - 1), 100 * I2, tau2))
+t = stats.t.ppf(0.975, K - 2); half = t * np.sqrt(tau2 + se_re ** 2)
+print("RE %.3f (SE %.3f, p %.1e)  95%% prediction interval %.2f to %.2f" % (re, se_re, 2 * stats.norm.sf(re / se_re), re - half, re + half))
+```
+
+Expected output: fixed effect 0.186 (SE 0.0327, $p$ = 1.2e-08); $Q$ = 10.58, $I^2$ = 71.6%, $\hat\tau^2$ = 0.0118; random effect 0.225 (SE 0.065) with prediction interval $-0.32$ to 0.77.
+
 ### 3.7 Dimensionality reduction: PCA and the Marchenko–Pastur edge
 
 **PCA** rotates the data to orthogonal axes of decreasing variance; the eigenvalues of the sample covariance (or of the GRM) give the variance on each axis. Genotype PCA captures ancestry ([Patterson et al. 2006](https://doi.org/10.1371/journal.pgen.0020190)); expression and single-cell PCA capture batch and cell type. The practical question is **how many components are real**. For pure noise with $N$ samples and $M$ standardised features (aspect ratio $\gamma = N/M$), the eigenvalues of $\frac{1}{M} ZZ^\top$ do not sit at 1: they spread between the **Marchenko–Pastur** edges $(1 \pm \sqrt{\gamma})^2$. A component is evidence of structure only if its eigenvalue is clearly above the upper edge (and the Tracy–Widom distribution gives the fluctuation of the largest eigenvalue, the basis of the significance test in the EIGENSOFT eigenanalysis of Patterson et al.).
 
 > **Worked example: where does noise end?** With $N = 500$ individuals and $M = 2000$ SNPs, $\gamma = 0.25$, so the noise eigenvalues fill $(1 - 0.5)^2 = 0.25$ to $(1 + 0.5)^2 = 2.25$. A simulation of pure Gaussian noise (seed 3) gave a largest eigenvalue of 2.22 and a smallest of 0.25, as predicted. A top eigenvalue of 4.1 would be real structure; one of 2.0 is noise although it is "twice the average". With $N = 1000$ and $M = 10^5$, $\gamma = 0.01$ and the edge is $1.1^2 = 1.21$, so more SNPs make small real components easier to detect. A real component with population eigenvalue $\ell$ is only detectable if $\ell \gt 1 + \sqrt\gamma$ (here 1.5 for $\gamma = 0.25$); below that, it is hidden inside the noise bulk.
+
+**In code: the Marchenko–Pastur edge.** Pure noise with $N = 500$ and $M = 2000$ should fill $(0.25, 2.25)$. The second part adds two real axes of variation and counts the eigenvalues that clear the upper edge. For genotype data standardise each SNP first and use `numpy.linalg.eigvalsh` on the $N \times N$ matrix as here, or a truncated SVD (`scipy.sparse.linalg.svds`) when $N$ is large.
+
+```python
+import numpy as np
+rng = np.random.default_rng(3)
+N, M = 500, 2000; gamma = N / M
+Z = rng.standard_normal((N, M))                       # pure noise, standardised features
+ev = np.linalg.eigvalsh(Z @ Z.T / M)                  # N eigenvalues of (1/M) Z Z^T
+lo, hi = (1 - np.sqrt(gamma)) ** 2, (1 + np.sqrt(gamma)) ** 2
+print("MP edges %.2f to %.2f; observed %.2f to %.2f" % (lo, hi, ev.min(), ev.max()))
+# add two real axes of structure and count eigenvalues above the upper edge
+S = Z + np.outer(rng.standard_normal(N), rng.standard_normal(M)) * 0.8 \
+      + np.outer(rng.standard_normal(N), rng.standard_normal(M)) * 0.6
+ev2 = np.linalg.eigvalsh(S @ S.T / M)[::-1]
+print("top 5 eigenvalues:", ev2[:5].round(2), "-> components above the edge:", int((ev2 > hi).sum()))
+```
+
+Expected output: edges 0.25 to 2.25 with observed 0.25 to 2.22, and two eigenvalues (about 319 and 188) far above the edge; the next three (about 2.2) are at the noise edge.
 
 ### 3.8 Clustering and its circularity
 
@@ -326,6 +524,25 @@ Time-to-event data are **censored**: some patients are still event-free at the l
 
 Check the proportional-hazards assumption (Schoenfeld residuals), do not dichotomise continuous markers at the "optimal" cut-off, and use competing-risk models when other events preclude the one of interest.
 
+**In code: Kaplan–Meier and Cox with `lifelines`.** The ten patients of the worked example. In R the equivalent is `survfit(Surv(time, event) ~ 1)` and `coxph(Surv(time, event) ~ marker)` from the `survival` package. Check the proportional-hazards assumption with `cox.check_assumptions(df)` (lifelines) or `cox.zph()` (R).
+
+```python
+import pandas as pd
+from lifelines import KaplanMeierFitter, CoxPHFitter
+# the ten patients of the worked example; event = 0 means censored
+time  = [3, 5, 5, 8, 10, 12, 12, 15, 18, 20]
+event = [1, 1, 0, 1,  1,  1,  0,  1,  0,  1]
+marker = [0, 1, 0, 1, 0, 1, 0, 1, 0, 1]                 # binary marker alternating between patients
+df = pd.DataFrame({"time": time, "event": event, "marker": marker})
+km = KaplanMeierFitter().fit(df["time"], df["event"])
+print(km.survival_function_.round(3).T)
+print("median survival:", km.median_survival_time_)
+cox = CoxPHFitter().fit(df, duration_col="time", event_col="event")
+cox.print_summary(decimals=2, columns=["coef", "exp(coef)", "se(coef)", "p"])
+```
+
+Expected output: $\hat S$ = 0.9, 0.8, 0.686, 0.571, 0.457, 0.305, 0.305 (at 18, censored), 0 (at 20); median survival 12; Cox coefficient 0.43 (hazard ratio 1.54, SE 0.87, $p$ = 0.62). The alternating marker is `[0, 1, 0, 1, 0, 1, 0, 1, 0, 1]` in order of patients.
+
 ### 3.10 Prediction and evaluation
 
 A model for prediction (a polygenic score, a classifier, a variant-effect model) is judged on **new data**, not on the data used to fit it.
@@ -352,6 +569,27 @@ A model for prediction (a polygenic score, a classifier, a variant-effect model)
 > **Worked example: converting $R^2$ to the liability scale.** A polygenic score gives an observed-scale $R^2_O = 0.02$ in a case–control sample with 50% cases ($P = 0.5$) for a disease of population prevalence $K = 0.01$. The normal density at the threshold is $z = \varphi(\Phi^{-1}(1-K)) = 0.0267$. The conversion is
 > $$R^2_L = R^2_O \cdot \frac{K(1-K)}{z^2} \cdot \frac{K(1-K)}{P(1-P)} = 0.02 \times 13.94 \times 0.0396 = 0.011.$$
 > The sample was enriched for cases, which inflates the observed-scale $R^2$ about 1.8-fold; on the liability scale the score explains 1.1%. For $K = 0.05$ the same $R^2_O$ gives 1.7%. Comparing scores across studies requires the same scale. In the Vietnamese PRS preprint of [Nguyen et al. 2025](https://doi.org/10.64898/2025.12.08.25341869) (*preprint*), accuracy is reported as incremental liability-scale $R^2$ ranging from 1.8% (chronic kidney disease) to 8.3% (coronary artery disease) across nine diseases, which is the scale to use when comparing against European-ancestry benchmarks.
+
+**In code: AUROC and a calibration curve.** Part (a) recomputes the 26/30 AUROC by `roc_auc_score`. Part (b) simulates a model whose scores are stretched on the logit scale (over-confident), so ranking is intact but calibration is not; `calibration_curve` bins by quantile and returns observed event rate and mean predicted risk per bin. Recalibrate by fitting a logistic regression of the outcome on the logit of the prediction in the target population.
+
+```python
+import numpy as np
+from sklearn.metrics import roc_auc_score
+from sklearn.calibration import calibration_curve
+# (a) the worked example: 5 cases, 6 controls
+cases = [0.9, 0.8, 0.7, 0.55, 0.4]; controls = [0.6, 0.5, 0.45, 0.3, 0.2, 0.1]
+score = np.r_[cases, controls]; label = np.r_[np.ones(5), np.zeros(6)]
+print("AUROC %.3f" % roc_auc_score(label, score))             # 26/30 = 0.867
+# (b) calibration curve for an over-confident model on simulated data
+rng = np.random.default_rng(4); n = 5000
+true_p = 1 / (1 + np.exp(-rng.normal(-1, 1.2, n))); y = rng.binomial(1, true_p)
+logit = np.log(true_p / (1 - true_p)); pred = 1 / (1 + np.exp(-1.6 * logit))   # stretched scores
+obs, mean_pred = calibration_curve(y, pred, n_bins=5, strategy="quantile")
+for m, o in zip(mean_pred, obs): print("predicted %.2f  observed %.2f" % (m, o))
+print("AUROC %.3f   ECE %.3f" % (roc_auc_score(y, pred), np.abs(obs - mean_pred).mean()))
+```
+
+Expected output: `AUROC 0.867`; then five bins in which the lowest-risk bin is under-predicted (predicted 0.02, observed 0.08) and the highest over-predicted (0.72 versus 0.64); AUROC 0.763 and mean absolute gap 0.069 for the simulated model.
 
 ### 3.11 Analysis models
 

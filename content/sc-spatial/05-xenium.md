@@ -145,6 +145,57 @@ The 10x documentation describes a fixed cascade, applied after nuclei have been 
 - *Irregular interior-stain outlines* in dense tissue, where interiors of adjacent cells touch.
 - *Stain dependence.* Antibody stains vary with fixation and tissue; where boundary staining is weak the algorithm silently falls back to route 2 or 3.
 
+**A spillover check you can run (executed).** The test above reduces to counting cells that are positive for two markers that should not co-occur. The code below uses the 10x test bundle `Xenium_V1_Human_Ovary_tiny` introduced in Section 5.14 (632 cells, three small patches). Its documentation states that such test datasets show the file format and are not meant for biological conclusions, so the numbers only illustrate the arithmetic.
+
+```python
+import scanpy as sc
+
+adata = sc.read_10x_h5("xenium_bundle/cell_feature_matrix.h5")   # cells x panel genes
+markers = ["EPCAM", "PTPRC", "CD3E", "CD68"]
+pos = dict(zip(markers, (adata[:, markers].X > 0).toarray().T))   # boolean per cell
+for a, b in [("EPCAM", "PTPRC"), ("EPCAM", "CD3E"), ("CD68", "CD3E")]:
+    both = (pos[a] & pos[b]).sum()
+    print(f"{a}+ {b}+ cells: {both} of {adata.n_obs} ({both / adata.n_obs:.1%})")
+# EPCAM+ PTPRC+ cells: 102 of 632 (16.1%)
+# EPCAM+ CD3E+ cells: 17 of 632 (2.7%)
+# CD68+ CD3E+ cells: 6 of 632 (0.9%)
+```
+
+A positive call here means at least one transcript, so the figure is an upper bound that mixes true spillover with chance co-detection. Run the same count after resegmentation and compare the two values: a better segmentation lowers the epithelial-immune fraction without changing the marker genes.
+
+**Replacing the segmentation (not executed here).** The three external tools read different inputs. Cellpose works on the DAPI image and returns a label mask; Baysor and ProSeg work on the transcript table. Xenium Ranger `import-segmentation` rebuilds the cell-by-gene matrix from any of them. The Cellpose-SAM weights are a 1.15 GB download on first use, and a CPU run on a 7 GB machine was killed for lack of memory; use a GPU or at least 16 GB.
+
+```python
+import numpy as np, tifffile
+from cellpose import models                      # Cellpose 4.x
+
+img = tifffile.imread("xenium_bundle/morphology_focus/ch0000_dapi.ome.tif")  # XOA 4.0 layout
+model = models.CellposeModel(gpu=True)
+masks, flows, styles = model.eval(img, batch_size=8)   # 0 = background, 1..N = nuclei
+np.save("nuclei.npy", masks.astype("uint32"))
+```
+
+```bash
+# Cellpose masks -> new matrix; nuclei are grown by 5 um to approximate cells
+xeniumranger import-segmentation --id=seg_cellpose --xenium-bundle=xenium_bundle \
+    --nuclei=nuclei.npy --expansion-distance=5 --localcores=8 --localmem=32
+
+# Baysor: transcript-based segmentation (columns are those of transcripts.parquet)
+python -c "import pandas as pd; t = pd.read_parquet('xenium_bundle/transcripts.parquet'); \
+t = t[(t.qv >= 20) & t.is_gene]; \
+t[['x_location','y_location','z_location','feature_name']].to_csv('molecules.csv', index=False)"
+baysor run -x x_location -y y_location -z z_location -g feature_name \
+    -m 20 -s 8 -p -o baysor_out molecules.csv
+xeniumranger import-segmentation --id=seg_baysor --xenium-bundle=xenium_bundle \
+    --transcript-assignment=baysor_out/segmentation.csv \
+    --viz-polygons=baysor_out/segmentation_polygons_2d.json --units=microns
+
+# ProSeg: reads the transcript table directly and writes a SpatialData store
+proseg --xenium xenium_bundle/transcripts.parquet --output-spatialdata proseg.zarr --nthreads 8
+```
+
+In the Baysor call `-m` is the minimum number of molecules per cell and `-s` the expected cell radius in the units of the coordinates (micrometres for Xenium); both need tuning per tissue. The output file names `segmentation.csv` and `segmentation_polygons_2d.json` follow the Baysor and Xenium Ranger documentation, but the Baysor and ProSeg commands above were not run here; check them against the versions installed.
+
 > [!NOTE] Worked example: how much area does nuclear expansion add?
 >
 > Take a nucleus of radius 4 µm (area $\pi \cdot 4^2 = 50.3$ µm²; illustrative value). Expanding by 5 µm gives a radius of 9 µm, so the cell area is $\pi \cdot 9^2 = 254.5$ µm², i.e. $(9/4)^2 = 5.06$ times the nucleus area. Expanding by 15 µm (the pre-2.0 default) gives radius 19 µm, area 1,134.1 µm² and a ratio of $(19/4)^2 = 22.56$. At 5 µm, the part of the cell outside the nucleus is $1 - 16/81 = 80.2\%$ of the area; at 15 µm it is $1 - 16/361 = 95.6\%$. So a 15 µm expansion draws almost the whole cell area from outside the nucleus, in tissue where neighbouring nuclei are often closer than 30 µm apart; the area then overlaps neighbours, and the overlap rule, not biology, decides who owns the border transcripts. In real tissue the expansion stops where it meets another cell, which bounds the contamination, but the arithmetic shows why route 3 is the least trustworthy and why the default was reduced to 5 µm in XOA 2.0.
@@ -170,6 +221,28 @@ The first factor is the fraction of all calls that are blank; the second scales 
 > 5. Per-gene false fraction: a gene with 25 counts has $3.5 / 25 = 14\%$ of its counts expected to be noise; a gene with 40,000 counts has 0.009%.
 >
 > The global FDR is tiny, but the per-gene fraction is not. Reporting only the global figure hides exactly the lowly expressed genes that are most often interpreted as rare-cell markers.
+
+**The same FDR from the transcript table (executed).** The formula above needs only the `codeword_category` column of `transcripts.parquet`, which labels each call as a gene, a negative-control probe, a negative-control codeword and so on.
+
+```python
+import pandas as pd
+
+tx = pd.read_parquet("xenium_bundle/transcripts.parquet",
+                     columns=["feature_name", "qv", "codeword_category"])
+tx = tx[tx["qv"] >= 20]
+cat = tx["codeword_category"].astype(str)
+n_total = len(tx)
+panel = tx.loc[cat.isin(["predesigned_gene", "custom_gene"]), "feature_name"].nunique()
+for kind in ["negative_control_codeword", "negative_control_probe"]:
+    n_calls = (cat == kind).sum()
+    n_feat = tx.loc[cat == kind, "feature_name"].nunique()
+    fdr = n_calls / n_total * panel / n_feat * 100
+    print(f"{kind}: {n_calls} calls on {n_feat} controls -> FDR {fdr:.3f}%")
+# negative_control_codeword: 15 calls on 10 controls -> FDR 0.344%
+# negative_control_probe: 4 calls on 3 controls -> FDR 0.306%
+```
+
+On the ovary test bundle (174,633 calls with $Q \ge 20$; 401 panel genes) this gives about 0.3%. Only 10 control codewords and 3 control probes were observed in the three patches, so the estimate rests on 15 and 4 calls and is very noisy; a full slide, where every control is seen many times, gives a far more stable estimate. Use the number of controls that are actually present in `gene_panel.json` rather than the nominal 40 and 20 if a custom panel changed them.
 
 Two limits. First, controls measure only error types they can reproduce: probe cross-hybridisation to a related gene is invisible to them (see the off-target warning in Section 5.3). Second, the noise is not uniform in space: spillover from highly expressed neighbours (Section 5.7) puts false counts of a gene into cells that do not express it, and negative controls average over the whole slide. Count negative-control calls per cell (`control_probe_counts` in `cells.parquet`) and map them; a region with high control density is a failed or damaged region, not a biological one.
 
@@ -236,3 +309,42 @@ Radius 10 µm: area ratio $(10/5)^2 = 4$. Radius 20 µm: $(20/5)^2 = 16$. A 15 �
 
 The per-gene red threshold is 120 TP10K for v1, so the gene is in the red zone; the cell-type ceiling is 400 TP10K, so the cell type is in the yellow zone (optimisation suggested). Replace the gene with a lower-expressed marker of the same cell type; this also lowers the cell-type total. Check that the reference matches your tissue, since both numbers are predicted from the reference, not measured.
 </details>
+
+## 5.14 Try it on real data
+
+**Dataset.** `Xenium_V1_Human_Ovary_tiny` from the 10x Genomics Xenium example-data page ([Xenium example data](https://www.10xgenomics.com/support/software/xenium-onboard-analysis/latest/resources/xenium-example-data)): a human ovary section run with a Xenium v1 panel, trimmed to three 640-pixel patches across two fields of view. The zip is 27 MB (28.3 MB on disk), unpacks to the standard bundle of Section 5.5 and holds 632 cells and 228,126 transcripts. It is a format test: use it to check that the code runs, not to draw biology. For a real tissue at full scale, the same code applies to `Xenium_FFPE_Human_Breast_Cancer_Rep1` (Xenium v1, 313 genes, 167,780 cells, `_outs.zip` of 9.9 GB), the dataset of [Janesick et al. 2023](https://doi.org/10.1038/s41467-023-43458-x) (GEO series [GSE243280](https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc=GSE243280)); its matrix alone is only 12 MB and can be fetched without the images.
+
+```bash
+# download and unpack (27 MB)
+mkdir -p xenium && cd xenium
+wget https://cf.10xgenomics.com/samples/xenium/4.0.0/Xenium_V1_Human_Ovary_tiny/Xenium_V1_Human_Ovary_tiny_outs.zip
+unzip -q Xenium_V1_Human_Ovary_tiny_outs.zip -d xenium_bundle
+
+# full-scale alternative: matrix and cell table only (12 MB + 3.5 MB)
+B=https://cf.10xgenomics.com/samples/xenium/1.0.1/Xenium_FFPE_Human_Breast_Cancer_Rep1
+wget $B/Xenium_FFPE_Human_Breast_Cancer_Rep1_cell_feature_matrix.h5
+wget $B/Xenium_FFPE_Human_Breast_Cancer_Rep1_cells.parquet
+```
+
+**Environment (assumed).** Python 3.13, `scanpy` 1.13, `spatialdata-io` 0.7, `pandas`, `leidenalg`/`python-igraph` (for `flavor="igraph"`); `pip install scanpy spatialdata-io python-igraph`. The run below took about 95 s on 2 shared cores (memory was not measured; the images dominate it).
+
+```python
+import scanpy as sc
+import spatialdata_io as sdio
+
+sdata = sdio.xenium("xenium_bundle/")              # images, labels, points, shapes, table
+adata = sdata.tables["table"]                      # control features are already removed
+print(adata.shape)                                 # (632, 403)
+
+sc.pp.calculate_qc_metrics(adata, percent_top=None, inplace=True)   # panel < 500 genes
+print(adata.obs["total_counts"].median(), adata.obs["n_genes_by_counts"].median())
+print(adata.obs[["cell_area", "nucleus_area"]].median())
+
+adata = adata[adata.obs["total_counts"] >= 10].copy()
+sc.pp.normalize_total(adata); sc.pp.log1p(adata)
+sc.pp.pca(adata, n_comps=20); sc.pp.neighbors(adata, n_pcs=15)
+sc.tl.leiden(adata, resolution=0.8, flavor="igraph", n_iterations=2, directed=False)
+sc.pl.embedding(adata, basis="spatial", color="leiden")           # clusters in tissue space
+```
+
+**What you should see.** `sdio.xenium` prints a SpatialData object with an image (`morphology_focus`), two label layers, `transcripts` (228,126 points), `cell_boundaries` and `nucleus_boundaries` (632 shapes each) and one table of shape (632, 403). Median transcripts per cell 255.5, median genes per cell 83, median cell area 70.2 µm² and nucleus area 28.1 µm² (a cell about 2.5 times its nucleus, consistent with the 5 µm expansion of Section 5.7); 8 Leiden clusters at resolution 0.8. The fraction of calls with $Q \ge 20$ is 76.6% on this test bundle, and 1.8% of those calls have `cell_id == "UNASSIGNED"` (the checks of Section 5.5). The embedding plot should show clusters occupying contiguous patches of tissue; salt-and-pepper clusters would point to a segmentation problem. The Cellpose, Baysor and ProSeg commands of Section 5.7 were not run on this bundle.

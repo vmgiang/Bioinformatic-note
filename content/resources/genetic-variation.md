@@ -149,6 +149,20 @@ $$
 
 The conventional genome-wide threshold, $5 \times 10^{-8}$, is a Bonferroni correction of 0.05 for about one million independent common-variant tests in European-ancestry LD. African-ancestry samples, with shorter LD, contain more independent tests, and a stricter threshold is defensible. For a binary trait the model is logistic, and $\hat\beta$ is a log odds ratio.
 
+### 1.9 Public datasets for human variation
+
+Every dataset below is open and can be downloaded without an access agreement. The 1000 Genomes call sets are the usual teaching and reference data for population structure, imputation panels and allele frequencies; the Genome in a Bottle (GIAB) files are the usual truth for judging a variant caller.
+
+| Dataset | Accession | What it is | Size | Good for |
+|---|---|---|---|---|
+| 1000 Genomes, NYGC 30× phased panel, GRCh38 ([Byrska-Bishop et al. 2022](https://doi.org/10.1016/j.cell.2022.08.004)) | ENA PRJEB31736 (2,504 samples), PRJEB55077 (3,202 samples with 602 trios) | Illumina 30× whole genomes of 26 populations; SNVs, indels and SVs, jointly called and statistically phased | chr22 VCF 425 MiB (3,202 samples, 1,066,557 records) | PCA, QC, GWAS on simulated traits, imputation reference, ancestry-specific allele frequencies |
+| 1000 Genomes Phase 3, GRCh37 ([Auton et al. 2015](https://doi.org/10.1038/nature15393)) | ENA PRJEB6930 | Low-coverage genomes plus exomes of 2,504 samples; the legacy panel behind many published imputation servers and GWAS | chr22 VCF 196 MiB | Lift-over checks, reproducing older analyses, GRCh37 pipelines |
+| GIAB HG002 small-variant benchmark v4.2.1, GRCh38 ([Zook et al. 2019](https://doi.org/10.1038/s41587-019-0074-6)) | Coriell NA24385; BioSample SAMN03283347; BioProject PRJNA200694 | Truth VCF and confident-region BED for one well-characterised genome (HG002, Ashkenazi son) | VCF 149 MiB, BED 11 MB | Precision and recall of any caller, using hap.py or similar |
+| GIAB genome stratifications v3.6, GRCh38 ([Krusche et al. 2019](https://doi.org/10.1038/s41587-019-0054-x)) | BioProject PRJNA200694 (same consortium) | BED files that split the genome into easy and difficult regions (segmental duplications, low mappability, low complexity, GC extremes) | 1.3 GB tarball; single files from 17 KB (for example the segmental-duplication set, 64 KB) | Reporting accuracy per region type instead of one global number |
+| GATK resource bundle, GRCh38 | Public bucket `gcp-public-data--broad-references/hg38/v0` | Reference-associated resources: dbSNP build 138, Mills and 1000 Genomes indels, HapMap and Omni sites for VQSR | dbSNP 138 VCF about 10.2 GiB; the reference FASTA and known-indel files are far smaller | Base-quality recalibration, variant recalibration, rsID annotation |
+
+The 1000 Genomes and GIAB files are also mirrored in the AWS Open Data registry ([1000 Genomes](https://registry.opendata.aws/1000-genomes/), [GIAB](https://registry.opendata.aws/giab/)), which is the faster route from inside AWS. Section 2.7 uses the first, second and third rows end to end.
+
 ## 2. Intermediate: the standard workflow
 
 {{< figure src="images/guide/g1_workflow.png" caption="**Fig. 1.3 | From samples to summary statistics.** The array route (top) and the sequencing route (middle) converge on association testing, whose summary statistics feed fine-mapping, heritability and genetic correlation, colocalisation and polygenic scores (bottom). Quality control is applied at every step: call rate, Hardy–Weinberg equilibrium, heterozygosity, relatedness, ancestry PCA, imputation *R*², genomic inflation (λ) and the LDSC intercept. Schematic." >}}
@@ -258,11 +272,229 @@ The same model, fitted without the test SNP, estimates SNP heritability as $\sig
 - Reporting $\lambda_{GC}$ without the LDSC intercept.
 - Calling "the lead SNP" causal. It rarely is (Section 3.2).
 
+### 2.7 Try it on real data
+
+This walk-through takes one chromosome of the 1000 Genomes NYGC 30× call set from a downloaded VCF to a PCA plot, a GWAS on a simulated trait, an LD query, a lift-over check, an imputation test and a look at the GIAB truth set. All numbers quoted below were produced on a machine with 2 vCPUs and 8 GB of memory (chr22, 3,202 samples); the whole sequence takes about 30 minutes plus download time, most of it in the PLINK 2 import (about 8 min) and the kinship step (about 4.5 min). Disk use is about 2.2 GB, of which 1 GB is the first `.pvar` file, because the INFO column is carried through.
+
+**Data.** [1000 Genomes high-coverage phased panel](https://ftp.1000genomes.ebi.ac.uk/vol1/ftp/data_collections/1000G_2504_high_coverage/working/20220422_3202_phased_SNV_INDEL_SV/) (ENA PRJEB31736 and PRJEB55077): 3,202 samples, GRCh38, 1,066,557 records on chr22, 425 MiB. The panel is phased and has no missing genotypes, so `--geno` and `--mind` remove nothing; they are kept in the chain because real data need them.
+
+**Tools assumed:** bcftools 1.21, PLINK v2.0.0-b.1.4, Beagle 5.5, UCSC `liftOver`, Python 3 with pandas, numpy, scipy and matplotlib.
+
+**Step 0. Install and download (about 4 min on the test connection).**
+
+```bash
+micromamba create -n gv -c conda-forge -c bioconda bcftools=1.21 plink2 beagle ucsc-liftover
+micromamba activate gv
+mkdir -p gv/data gv/work && cd gv/data
+B=https://ftp.1000genomes.ebi.ac.uk/vol1/ftp/data_collections/1000G_2504_high_coverage
+P=$B/working/20220422_3202_phased_SNV_INDEL_SV/1kGP_high_coverage_Illumina.chr22.filtered.SNV_INDEL_SV_phased_panel.vcf.gz
+curl -O $P -O $P.tbi -O $B/20130606_g1k_3202_samples_ped_population.txt
+```
+
+**Step 1. Look at the VCF with bcftools (about 2 min per pass over the file).**
+
+```bash
+cd ../work
+V=../data/1kGP_high_coverage_Illumina.chr22.filtered.SNV_INDEL_SV_phased_panel.vcf.gz
+bcftools query -l $V | wc -l                       # 3202 samples
+bcftools stats $V > stats.txt
+grep -E "^SN|^TSTV" stats.txt | cut -f3-5          # counts and Ti/Tv
+# SNVs common in East Asians (AF > 5%) and almost absent elsewhere (AF < 0.1%)
+bcftools query -f '%ID\t%AF_EAS\t%AF_EUR\t%AF_AFR\n' \
+  -i 'AF_EAS>0.05 && AF_EUR<0.001 && AF_AFR<0.001 && TYPE="snp"' $V | wc -l
+```
+
+Sanity check: 925,730 SNVs, 139,365 indels and 1,462 "other" records (the structural variants); Ti/Tv 2.24; 2,205 East-Asian-enriched SNVs. A warning that `AC` should be declared as `Number=A` comes from the panel header and is harmless. The chr22 Ti/Tv of 2.24 is a little above the genome-wide 2.0 to 2.1 of Section 2.1; a value near 0.5 would signal random errors.
+
+**Step 2. Convert to PLINK 2 format.** Keep biallelic SNVs and give every variant a `chr:pos:ref:alt` ID. Add `--threads 2 --memory 5000` to match the test machine.
+
+```bash
+awk 'BEGIN{OFS="\t"; print "#FID","IID","PAT","MAT","SEX","POP","SUPERPOP"}
+     NR>1{print $1,$2,$3,$4,$5,$6,$7}' \
+     ../data/20130606_g1k_3202_samples_ped_population.txt > samples.psam
+plink2 --vcf $V --psam samples.psam --max-alleles 2 --snps-only just-acgt \
+  --set-all-var-ids '@:#:$r:$a' --new-id-max-allele-len 20 truncate \
+  --make-pgen --out chr22_snv
+```
+
+Sanity check: `925730 variants remaining` and 3,202 samples (1,603 female, 1,599 male).
+
+**Step 3. The QC chain.** Section 2.2 gives the thresholds. KING cutoff 0.0884 removes one of each pair at third degree or closer (Section 2.2).
+
+```bash
+plink2 --pfile chr22_snv --maf 0.01 --geno 0.02 --mind 0.02 --hwe 1e-6 midp \
+  --make-pgen --out qc1                          # about 35 s
+plink2 --pfile qc1 --king-cutoff 0.0884 --make-pgen --out qc2   # about 4.5 min
+```
+
+Sanity check: `--hwe` removes 46,668 variants (the five continental groups are pooled, so a Wahlund-type heterozygote deficit fails many sites), 735,002 variants fall below MAF 0.01, leaving 144,060; `--king-cutoff` keeps 2,477 of 3,202 samples (the rest are trio members and other relatives). The list of kept samples is in `qc2.king.cutoff.in.id`.
+
+**Step 4. LD pruning, PCA and plot.**
+
+```bash
+plink2 --pfile qc2 --indep-pairwise 200 50 0.1 --out prune     # 15,293 variants kept
+plink2 --pfile qc2 --extract prune.prune.in --pca 10 --out pca # about 1 min
+```
+
+```python
+import pandas as pd, matplotlib
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
+
+pcs = pd.read_csv("pca.eigenvec", sep="\t")
+ped = pd.read_csv("samples.psam", sep="\t")
+df = pcs.merge(ped[["IID", "SUPERPOP"]], on="IID")
+ev = pd.read_csv("pca.eigenval", header=None)[0]
+fig, ax = plt.subplots(figsize=(5, 4))
+for pop, g in df.groupby("SUPERPOP"):
+    ax.scatter(g.PC1, g.PC2, s=4, label=pop)
+ax.set_xlabel(f"PC1 ({ev[0]/ev.sum()*100:.0f}% of top 10)")
+ax.set_ylabel(f"PC2 ({ev[1]/ev.sum()*100:.0f}% of top 10)")
+ax.legend(markerscale=3)
+fig.savefig("pca.png", dpi=150, bbox_inches="tight")
+```
+
+Sanity check: the first three eigenvalues are 98.7, 45.9 and 20.3. The plot shows five clouds with the 665 African-ancestry samples separated from the rest on PC1 and East Asian (485) from European (500) samples on PC2; admixed American samples (327) spread between clouds. Component signs are arbitrary, so the picture may be mirrored.
+
+**Step 5. GWAS on a simulated trait.** Three causal SNPs plus a confounder: the trait also shifts by 0.25 SD per SD of PC1, so ancestry alone creates false associations on the same chromosome. Effects are on the counted allele of the `.raw` file (the allele named in each column suffix), which is not always PLINK's `A1` (the ALT allele), so signs can be reversed in the GWAS output.
+
+```bash
+printf "22:16229252:T:C\n22:20201867:C:T\n22:43452418:T:C\n" > causal.txt
+plink2 --pfile qc2 --extract causal.txt --export A --out causal
+```
+
+```python
+import numpy as np, pandas as pd
+rng = np.random.default_rng(2026)
+raw = pd.read_csv("causal.raw", sep="\t")             # columns in position order
+pcs = pd.read_csv("pca.eigenvec", sep="\t")
+df = raw.merge(pcs[["IID", "PC1"]], on="IID")
+g = df.filter(regex=":").values
+pc1 = (df.PC1 - df.PC1.mean()) / df.PC1.std()
+beta = np.array([0.25, 0.20, 0.20])                   # per-allele effects in trait SD
+y = g @ beta + 0.25 * pc1 + rng.normal(size=len(df))  # 0.25 SD per SD of PC1: confounding
+pd.DataFrame({"#FID": df.FID, "IID": df.IID, "y": (y - y.mean()) / y.std()}) \
+  .to_csv("pheno.txt", sep="\t", index=False)
+```
+
+```bash
+plink2 --pfile qc2 --pheno pheno.txt --glm allow-no-covars --out gwas_nocov
+plink2 --pfile qc2 --pheno pheno.txt --covar pca.eigenvec --covar-col-nums 3-7 \
+  --glm hide-covar --out gwas_pc
+```
+
+```python
+import pandas as pd, numpy as np
+from scipy import stats
+for name in ["gwas_nocov", "gwas_pc"]:
+    d = pd.read_csv(f"{name}.y.glm.linear", sep="\t").dropna(subset=["P"])
+    lam = np.median(stats.chi2.isf(d.P, 1)) / stats.chi2.ppf(0.5, 1)
+    print(name, len(d), f"lambda_GC={lam:.3f}", "hits:", (d.P < 5e-8).sum())
+```
+
+Sanity check: without covariates $\lambda_{GC} = 10.4$ with 3,799 variants past $5 \times 10^{-8}$; with the first five PCs $\lambda_{GC} = 1.006$ and 273 variants, all in three loci (Step 6 and Section 3.1). At 22:20201867 (simulated effect 0.20 on the REF allele) the covariate-adjusted estimate is $\hat\beta = -0.254$ ($P = 3 \times 10^{-17}$) for the ALT allele, within two standard errors of the simulated size. This is the failure that Section 2.3 describes, reproduced in about 5 s per model.
+
+**Step 6. Linkage disequilibrium around the lead SNP.** `--r2-unphased` with a window reports every variant above an $r^2$ cutoff.
+
+```bash
+awk -F'\t' 'NR>1 && $7=="EUR"{print $1,$2}' qc2.psam > eur.keep
+plink2 --pfile qc2 --keep eur.keep --ld-snp 22:20201867:C:T --ld-window-kb 500 \
+  --ld-window-r2 0.8 --r2-unphased --out ld_eur
+cut -f3,6,7 ld_eur.vcor | head -4
+```
+
+Sanity check: 11 variants within 500 kb have $r^2 \ge 0.8$ with the lead SNP in the 500 European-ancestry samples, the first two at $r^2 = 0.99$. Variants in near-perfect LD cannot be separated by association statistics alone, which is why Section 3.2 returns a credible set.
+
+**Step 7. Lift a position from GRCh38 to GRCh37.** BED coordinates are 0-based half-open.
+
+```bash
+curl -O https://hgdownload.soe.ucsc.edu/goldenPath/hg38/liftOver/hg38ToHg19.over.chain.gz
+printf "chr22\t20201866\t20201867\tlead\n" > lead38.bed
+liftOver lead38.bed hg38ToHg19.over.chain.gz lead19.bed unmapped.bed
+cat lead19.bed        # chr22  20189389  20189390  lead
+```
+
+Cross-check against an independent GRCh37 call set (the Phase 3 file, queried by range over HTTPS; needs network access to the index):
+
+```bash
+bcftools view -H -r 22:20189390 \
+  https://ftp.1000genomes.ebi.ac.uk/vol1/ftp/release/20130502/ALL.chr22.phase3_shapeit2_mvncall_integrated_v5b.20130502.genotypes.vcf.gz \
+  | cut -f1-5,8 | cut -c1-90
+```
+
+Sanity check: the GRCh37 record at 22:20189390 is C to T with AF = 0.326, against 0.327 for the GRCh38 variant. Same alleles and frequency confirm that the lift-over landed on the same base.
+
+**Step 8. Impute a masked array (Section 2.4).** Hold out 100 East Asian samples, keep about 450 common SNVs per 2 Mb as a stand-in for array markers, impute the rest from the other 2,377 samples with Beagle, and compare with the known genotypes. Region chr22:20,000,000–22,000,000, about 5 min including region extraction.
+
+```bash
+awk -F'\t' 'NR>1 && $7=="EAS"{print $2}' qc2.psam | head -100 > targets.txt
+awk -F'\t' 'NR>1{print $2}' qc2.psam | grep -vxFf targets.txt > ref.txt
+R=chr22:20000000-22000000
+bcftools view -r $R -S ref.txt -m2 -M2 -v snps -i 'MAC>=1' $V -Oz -o ref.vcf.gz
+bcftools view -r $R -S targets.txt -m2 -M2 -v snps $V -Oz -o truth.vcf.gz
+bcftools index -t ref.vcf.gz; bcftools index -t truth.vcf.gz
+bcftools query -f '%CHROM\t%POS\t%INFO/AF\n' truth.vcf.gz | awk '$3>0.05 && $3<0.95' \
+  | awk 'NR%10==0{print $1"\t"$2}' > array_sites.tsv        # about 450 "array" SNPs
+bcftools view -T array_sites.tsv -m2 -M2 -v snps truth.vcf.gz -Oz -o array.vcf.gz
+bcftools index -t array.vcf.gz
+beagle gt=array.vcf.gz ref=ref.vcf.gz out=imputed nthreads=2 seed=1    # about 2 min
+```
+
+```bash
+bcftools query -f '%POS\t%REF\t%ALT[\t%GT]\n' truth.vcf.gz > truth.tsv
+bcftools query -f '%POS\t%REF\t%ALT[\t%DS]\n' imputed.vcf.gz > imp.tsv
+```
+
+```python
+import numpy as np, pandas as pd
+t = pd.read_csv("truth.tsv", sep="\t", header=None)
+i = pd.read_csv("imp.tsv", sep="\t", header=None)
+typed = set(pd.read_csv("array_sites.tsv", sep="\t", header=None)[1])
+key = lambda d: d[0].astype(str) + d[1] + d[2]
+t.index, i.index = key(t), key(i)
+T = t.iloc[:, 3:].apply(lambda c: c.str.count("1")).astype(float)   # phased GT -> ALT count
+D = i.iloc[:, 3:].astype(float)                                     # Beagle DS dosage
+keep = [k for k in T.index.intersection(D.index) if t.loc[k, 0] not in typed]
+T, D = T.loc[keep].values, D.loc[keep].values
+maf = np.minimum(T.mean(1) / 2, 1 - T.mean(1) / 2)
+for lo, hi in [(0.001, 0.01), (0.01, 0.05), (0.05, 0.5)]:
+    m = (maf >= lo) & (maf < hi)
+    print(f"MAF {lo}-{hi}: {m.sum()} variants, r2 = {np.corrcoef(T[m].ravel(), D[m].ravel())[0,1]**2:.3f}")
+```
+
+Sanity check: Beagle reports 45,430 reference markers and 459 study markers, and the squared correlation between imputed dosage and true genotype falls with allele frequency: 0.909 for MAF 0.05–0.5 (3,673 untyped variants), 0.770 for 0.01–0.05 (2,249) and 0.625 for the 0.001–0.01 bin (2,729; MAF measured in the 100 targets, so these are singletons to a handful of copies). Two caveats make this optimistic: the panel was phased with the target samples included, and the array is simulated. The point is the trend, which is Section 2.4's statement about rare variants.
+
+**Step 9. Benchmark truth and difficult regions (GIAB).** Download about 170 MB.
+
+```bash
+G=https://ftp-trace.ncbi.nlm.nih.gov/ReferenceSamples/giab/release
+H=$G/AshkenazimTrio/HG002_NA24385_son/NISTv4.2.1/GRCh38
+curl -O $H/HG002_GRCh38_1_22_v4.2.1_benchmark.vcf.gz -O $H/HG002_GRCh38_1_22_v4.2.1_benchmark.vcf.gz.tbi
+curl -O $H/HG002_GRCh38_1_22_v4.2.1_benchmark_noinconsistent.bed
+curl -O $G/genome-stratifications/v3.6/GRCh38@all/SegmentalDuplications/GRCh38_segdups.bed.gz
+bcftools view -r chr22 HG002_GRCh38_1_22_v4.2.1_benchmark.vcf.gz -Oz -o hg002_chr22.vcf.gz
+bcftools index -t hg002_chr22.vcf.gz
+bcftools stats hg002_chr22.vcf.gz | grep -E "^SN|^TSTV" | cut -f3-5
+bcftools view -H -T GRCh38_segdups.bed.gz hg002_chr22.vcf.gz | wc -l     # inside segdups
+bcftools view -H -T ^GRCh38_segdups.bed.gz hg002_chr22.vcf.gz | wc -l    # outside
+```
+
+Sanity check: 50,284 benchmark records on chr22 (42,835 SNVs, 7,474 indels; Ti/Tv 2.41), of which 4,421 (8.8%) lie inside segmental duplications and 45,863 outside. The confident-region BED covers 30.7 Mb of chr22. Scoring a caller separately inside and outside such regions, for example with hap.py and the stratification BED files, replaces one global recall figure with a figure per region type.
+
 ## 3. Advanced
 
 ### 3.1 From loci to independent signals
 
 A locus can hold more than one association. **Clumping** (PLINK `--clump`, for example $r^2 < 0.1$ within 250 kb) keeps the most significant SNP and removes those in LD with it; it is a heuristic. **Conditional analysis** asks whether a second SNP is still associated after adjusting for the first; GCTA-COJO ([Yang et al. 2012](https://doi.org/10.1038/ng.2213)) does this from summary statistics and an LD reference. Both depend on the LD reference matching the GWAS sample.
+
+```bash
+# clump the covariate-adjusted GWAS of Section 2.7 (LD taken from the same samples)
+plink2 --pfile qc2 --clump gwas_pc.y.glm.linear \
+  --clump-p1 5e-8 --clump-r2 0.1 --clump-kb 250 --out clump
+cut -f1-5 clump.clumps
+```
+
+On the 2,477 unrelated samples of Section 2.7, `--clump` forms 3 clumps from 273 genome-wide-significant candidates; the index variants are 22:20201855 ($P = 3 \times 10^{-17}$), 22:16218885 ($P = 1.6 \times 10^{-16}$) and 22:43452418 ($P = 7.6 \times 10^{-10}$), one per simulated causal locus.
 
 ### 3.2 Fine-mapping
 
@@ -280,6 +512,24 @@ $$
 {{< figure src="images/guide/g1_finemap.png" caption="**Fig. 1.7 | The lead SNP need not be the causal SNP.** Fine-mapping of one simulated locus (3,000 individuals; 120 SNPs in strong linkage disequilibrium; one causal SNP at index 60). **a**, Association −log₁₀*P* for each SNP, coloured by *r*² with the lead SNP (diamond, index 61); dashed line, *P* = 5 × 10⁻⁸. **b**, Posterior inclusion probabilities (PIP) assuming one causal variant. The 95% credible set (orange) contains three SNPs, including the causal SNP (dotted line), whose PIP is smaller than that of the lead SNP. Data are simulated." >}}
 
 Figure 1.7 shows the lesson in one picture: the most significant SNP is a neighbour of the causal variant, carried up by LD and noise. Fine-mapping does not pick the causal SNP; it gives a set that contains it with stated probability.
+
+The formula needs a few lines of Python. This applies it to the ±250 kb window around the chr22 signal simulated in Section 2.7, with a prior effect SD of 0.15 trait SD ($W = 0.15^2$):
+
+```python
+import numpy as np, pandas as pd
+d = pd.read_csv("gwas_pc.y.glm.linear", sep="\t").dropna(subset=["P"])
+loc = d[d.POS.between(20201867 - 250_000, 20201867 + 250_000)].copy()
+V = loc.SE**2; z = loc.BETA / loc.SE; W = 0.15**2
+loc["log_bf"] = 0.5 * np.log(V / (V + W)) + 0.5 * z**2 * W / (V + W)
+bf = np.exp(loc.log_bf - loc.log_bf.max())            # subtract the maximum for stability
+loc["PIP"] = bf / bf.sum()
+loc = loc.sort_values("PIP", ascending=False)
+n95 = int((loc.PIP.cumsum() < 0.95).sum()) + 1         # size of the 95% credible set
+print(loc[["POS", "ID", "P", "PIP"]].head(5).to_string(index=False), n95, len(loc))
+```
+
+Result on that window (2,028 variants): the top PIP is only 0.11, shared exactly by three variants (22:20201855, 22:20201859 and 22:20201867) that have identical statistics because they are in near-perfect LD, and the 95% credible set holds 14 variants. A $P = 3 \times 10^{-17}$ signal still cannot name one variant, which is the point of Figure 1.7.
+
 
 Methods:
 
@@ -334,6 +584,37 @@ The weights are not the raw GWAS betas: methods shrink them using LD.
 | PRS-CS ([Ge et al. 2019](https://doi.org/10.1038/s41467-019-09718-5)) | Continuous shrinkage prior, no tuning set needed |
 | SBayesRC ([Zheng et al. 2024](https://doi.org/10.1038/s41588-024-01704-y)) | Mixture prior with functional annotations |
 | PRS-CSx ([Ruan et al. 2022](https://doi.org/10.1038/s41588-022-01054-7)) | Couples GWAS from several ancestries |
+
+> **Code: clumping and thresholding on held-out samples.** The chr22 data of Section 2.7 are split 1,700 / 777; the GWAS and clumping use training samples only, and the score is evaluated in the test samples.
+
+```bash
+awk 'NR>1{print $1,$2}' qc2.psam | shuf --random-source=<(yes) > all.ids
+head -n 1700 all.ids > train.keep; tail -n +1701 all.ids > test.keep
+plink2 --pfile qc2 --keep train.keep --pheno pheno.txt --covar pca.eigenvec \
+  --covar-col-nums 3-7 --glm hide-covar --out gwas_train
+plink2 --pfile qc2 --keep train.keep --clump gwas_train.y.glm.linear \
+  --clump-p1 1e-4 --clump-r2 0.1 --clump-kb 250 --out clump_train
+awk 'NR>1{print $3}' clump_train.clumps > lead.ids
+awk 'NR==FNR{l[$1]=1; next} ($3 in l) && $10=="ADD"{print $3,$7,$12}' \
+  lead.ids gwas_train.y.glm.linear > weights.txt          # ID, effect allele, BETA
+plink2 --pfile qc2 --keep test.keep --score weights.txt 1 2 3 --out prs_test
+```
+
+```python
+import pandas as pd, numpy as np
+d = (pd.read_csv("prs_test.sscore", sep="\t")
+       .merge(pd.read_csv("pheno.txt", sep="\t"), on="IID")
+       .merge(pd.read_csv("pca.eigenvec", sep="\t"), on="IID"))
+cov = ["PC1", "PC2", "PC3", "PC4", "PC5"]
+def r2(X, y):
+    X = np.column_stack([np.ones(len(X)), X]); b = np.linalg.lstsq(X, y, rcond=None)[0]
+    return 1 - (y - X @ b).var() / y.var()
+base = r2(d[cov].values, d.y.values)
+full = r2(np.column_stack([d[cov].values, d.SCORE1_AVG.values]), d.y.values)
+print(f"covariates R2={base:.3f}, with PGS R2={full:.3f}, incremental={full-base:.3f}")
+```
+
+With 10 clumped variants, the covariates alone give $R^2 = 0.066$, adding the score gives 0.103, and the incremental $R^2$ is 0.036 in the 777 test samples. Incremental $R^2$ over the covariates, in samples that played no part in training, is the quantity defined under "Evaluating a score" below.
 
 **Evaluating a score.** Report incremental $R^2$ (or liability-scale $R^2$ for disease) over a covariate-only model, AUC, the odds ratio per standard deviation, and **calibration**: whether predicted absolute risk matches observed risk in each stratum. Evaluate in samples that played no part in training or tuning.
 

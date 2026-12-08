@@ -52,6 +52,31 @@ In Fig. 11.2a the homozygous peak sits at coverage 30 and the heterozygous peak 
 
 This is how genome size and heterozygosity are estimated before any assembly is attempted, and why an unexpected second peak is the first sign of contamination or of an unexpected ploidy.
 
+### 1.5 Public datasets for liftover and k-mer work
+
+Sizes are the bytes served by the hosting site in December 2026.
+
+| Dataset | Accession | What it is | Size | Good for |
+|---|---|---|---|---|
+| UCSC chain hg38 → CHM13 | `hg38ToHs1.over.chain.gz` ([UCSC liftOver directory](https://hgdownload.soe.ucsc.edu/goldenPath/hg38/liftOver/)) | Chain file from GRCh38 to T2T-CHM13v2.0 (UCSC name `hs1`) | 2.7 MB | Lifting GRCh38 BED, VCF and summary statistics to CHM13 |
+| UCSC chain CHM13 → hg38 | `hs1ToHg38.over.chain.gz` ([hs1 liftOver directory](https://hgdownload.soe.ucsc.edu/goldenPath/hs1/liftOver/)) | The reverse direction | 2.9 MB | Returning CHM13 results to GRCh38 annotation |
+| UCSC chain hg19 → hg38 | `hg19ToHg38.over.chain.gz` ([hg19 liftOver directory](https://hgdownload.soe.ucsc.edu/goldenPath/hg19/liftOver/)) | Chain file from GRCh37 to GRCh38 | 0.23 MB | The common legacy step; a useful contrast with the harder CHM13 lift |
+| 1000 Genomes high-coverage phased panel, chr21 | `1kGP_high_coverage_Illumina.chr21.filtered.SNV_INDEL_SV_phased_panel.vcf.gz` under `ftp.1000genomes.ebi.ac.uk/vol1/ftp/data_collections/1000G_2504_high_coverage/working/20220422_3202_phased_SNV_INDEL_SV/` ([Byrska-Bishop et al. 2022](https://doi.org/10.1016/j.cell.2022.08.004)) | 3,202 samples on GRCh38, tabix-indexed | 427 MB per chromosome (region slices are a few MB) | A real GRCh38 VCF to lift; used in section 2.2 |
+| *E. coli* B REL606 reads | SRR2584863 (BioProject PRJNA295606) | Illumina HiSeq 2500 paired reads, 1,553,259 pairs, 466 Mb | 183 MB + 191 MB gzipped FASTQ | k-mer counting, GenomeScope, Mash, Merqury (section 3) |
+| *E. coli* B REL606 genome | GCF_000017985.1 (NC_012967.1) | Complete genome, 4,629,812 bp | 1.4 MB gzipped FASTA | Reference for Mash distance and Merqury QV |
+
+The ENA record lists the strain of SRR2584863 as REL7179B, a clone derived from REL606, so genuine differences from the REL606 genome are expected; they lower the apparent QV of the reference and are worth remembering when reading the Merqury output in section 3.
+
+Download used by the k-mer examples in section 3 (single-end use of read 1: 1,553,259 reads, about 50x of the 4.6 Mb genome):
+
+```bash
+mkdir -p ecoli && cd ecoli
+curl -O https://ftp.sra.ebi.ac.uk/vol1/fastq/SRR258/003/SRR2584863/SRR2584863_1.fastq.gz     # 183 MB
+curl -L -o ref.fna.gz https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/000/017/985/GCF_000017985.1_ASM1798v1/GCF_000017985.1_ASM1798v1_genomic.fna.gz
+zcat SRR2584863_1.fastq.gz > r1.fq        # 571 MB; Jellyfish and Mash read plain FASTQ
+zcat ref.fna.gz > ref.fa                  # 4.7 MB, one record NC_012967.1
+```
+
 ## 2. Intermediate: liftover tools
 
 | Data | Tools | Notes |
@@ -92,6 +117,69 @@ Lifting to [T2T-CHM13](../t2t-pangenome/) is harder than the usual GRCh37 → GR
 
 > **Worked example: why "98% lifted" is not enough.** Hypothetical audit of 100,000 variants. Of these, 5,000 lie in segmental duplications and 95,000 do not; 2,000 variants fail to lift. If 600 failures fall in the 5,000 SD variants, the SD failure rate is 600/5,000 = 12.0%, versus 1,400/95,000 = 1.47% elsewhere, an 8.1-fold enrichment, even though the overall rate looks like a harmless 2.0%. Always stratify the failure rate by region class (SD, centromere, low mappability, gene of interest).
 
+### 2.2 Try it on real data
+
+**Goal.** Lift a real GRCh38 VCF to T2T-CHM13 with three tools and compare how many records each keeps. The result is a clear demonstration of why the REF/ALT swap in section 2.1 matters.
+
+**Dataset.** A 500 kb slice (`chr21:20,000,000-20,500,000`) of the 1000 Genomes high-coverage phased panel on GRCh38 ([Byrska-Bishop et al. 2022](https://doi.org/10.1016/j.cell.2022.08.004); file listed in section 1.5), reduced to three samples (HG00096, HG00097, NA12878) and to the 1,782 SNVs and indels that vary among them. The chain is UCSC `hg38ToHs1.over.chain.gz`. Only chromosome 21 of each assembly is needed as FASTA.
+
+**Assumed software.** bcftools 1.25, CrossMap 0.7.3 (`pip install CrossMap`), UCSC `liftOver` and `twoBitToFa` (Bioconda `ucsc-liftover`, `ucsc-twobittofa`), and the `+liftover` plugin of bcftools. The plugin is distributed separately ([freeseek/score](https://github.com/freeseek/score), version 2026-02-06 tested): copy `liftover.c` into the `plugins/` directory of the bcftools 1.25 source tree and run `make HTSDIR=../htslib-1.25 plugins/liftover.so`, then set `BCFTOOLS_PLUGINS` to that directory. **Machine.** 2 cores, 8 GB. CrossMap took 60 s and 0.3 GB (most of it reading the chain); `liftOver` 1 s and 70 MB; `bcftools +liftover` under 1 s.
+
+**Step 1: data.**
+
+```bash
+U=https://ftp.1000genomes.ebi.ac.uk/vol1/ftp/data_collections/1000G_2504_high_coverage/working/20220422_3202_phased_SNV_INDEL_SV/1kGP_high_coverage_Illumina.chr21.filtered.SNV_INDEL_SV_phased_panel.vcf.gz
+bcftools view -r chr21:20000000-20500000 -s HG00096,HG00097,NA12878 -c 1 -i 'TYPE!="other"' $U \
+  | bcftools annotate -x INFO,FORMAT/PS -Oz -o hg38_chr21_500kb.vcf.gz      # about 20 s, 17 KB
+bcftools index -t hg38_chr21_500kb.vcf.gz
+curl -O https://hgdownload.soe.ucsc.edu/goldenPath/hg38/liftOver/hg38ToHs1.over.chain.gz
+curl -O https://hgdownload.soe.ucsc.edu/goldenPath/hg38/chromosomes/chr21.fa.gz && gunzip -c chr21.fa.gz > hg38.chr21.fa
+twoBitToFa https://hgdownload.soe.ucsc.edu/goldenPath/hs1/bigZips/hs1.2bit:chr21 hs1.chr21.fa   # fetches only chr21
+samtools faidx hg38.chr21.fa; samtools faidx hs1.chr21.fa
+```
+
+**Step 2: three lifts.**
+
+```bash
+# (a) CrossMap: does not swap REF/ALT; sites where CHM13 carries the old ALT are dropped
+CrossMap vcf hg38ToHs1.over.chain.gz hg38_chr21_500kb.vcf.gz hs1.chr21.fa lifted_crossmap.vcf
+
+# (b) UCSC liftOver on intervals (BED, 0-based half-open)
+bcftools query -f '%CHROM\t%POS0\t%END\t%ID\n' hg38_chr21_500kb.vcf.gz > sites.hg38.bed
+liftOver sites.hg38.bed hg38ToHs1.over.chain.gz sites.hs1.bed sites.unmapped.bed
+
+# (c) bcftools +liftover: swaps alleles, flips strand, fixes genotypes and tags
+export BCFTOOLS_PLUGINS=/path/to/bcftools-1.25/plugins
+bcftools +liftover --no-version -Ou hg38_chr21_500kb.vcf.gz -- \
+    -s hg38.chr21.fa -f hs1.chr21.fa -c hg38ToHs1.over.chain.gz \
+    --reject rejected.vcf -O v --write-reject --fix-tags \
+  | bcftools sort -Oz -o lifted_bcftools.vcf.gz
+bcftools index -t lifted_bcftools.vcf.gz
+```
+
+**Step 3: audit.**
+
+```bash
+grep -vc '^#' lifted_crossmap.vcf lifted_crossmap.vcf.unmap     # records written, records failed
+awk '!/^#/{print $NF}' lifted_crossmap.vcf.unmap | sort | uniq -c
+grep -vc '^#' sites.hs1.bed sites.unmapped.bed
+bcftools view -H lifted_bcftools.vcf.gz | wc -l; grep -vc '^#' rejected.vcf
+bcftools query -f '%INFO/SWAP\n' lifted_bcftools.vcf.gz | sort | uniq -c
+bcftools norm -f hs1.chr21.fa --check-ref w -m -any lifted_bcftools.vcf.gz -Ov -o /dev/null   # REF check against CHM13
+```
+
+**What you should see (December 2026 run).**
+
+| Tool | Input records | Lifted | Not lifted | Notes |
+|---|---|---|---|---|
+| CrossMap `vcf` | 1,782 | 818 | 964 | 954 `Fail(REF==ALT)` (CHM13 carries the GRCh38 ALT allele), 10 `Fail(Unmap)` |
+| UCSC `liftOver` (BED, one interval per variant) | 1,782 | 1,713 | 69 | 6 SNVs and 63 indels; reasons are `Deleted in new` (9) and `Partially deleted in new` (60). Coordinates only: no alleles are checked |
+| `bcftools +liftover` | 1,782 | 1,779 | 3 | 920 records swapped (`SWAP=1`), 79 with the CHM13 base added as a new REF (`SWAP=-1`), 3 rejected as `UnmappedAnchors` |
+
+The `bcftools +liftover` header line reads `Lines total/swapped/reference added/rejected: 1782/920/79/3`. `bcftools norm --check-ref w` should print no REF mismatch warning for its output. A swapped record shows the genotype change directly: the first record, `chr21:20001109 C>T` with genotypes `1|1 1|1 1|1` on GRCh38, becomes `chr21:18361729 T>C` with `0|0 0|0 0|0` on CHM13, because the three people carry the allele that CHM13 has as its reference base.
+
+**Why the gap.** In this slice most of the chosen sites differ from GRCh38 in all three people, which suggests that GRCh38 carries the minor allele there and CHM13 the common one. CrossMap lifts the position, sees that the new REF equals the old ALT and drops the record (`Fail(REF==ALT)`); in this test `--no-comp-alleles` still gave 964 failures. For GWAS summary statistics or a variant list this is a silent loss of exactly the sites that differ between the two references. Among the 818 records that both CrossMap and `bcftools +liftover` lifted, 808 have the same CHM13 position. The other 10 are all indels in short repeats, where the two tools place the indel differently (`bcftools +liftover` left-aligns it against the CHM13 sequence).
+
 ## 3. Advanced: k-mer methods
 
 | Task | Tools |
@@ -110,9 +198,53 @@ Lifting to [T2T-CHM13](../t2t-pangenome/) is harder than the usual GRCh37 → GR
 > $$ \mathrm{QV} = -10 \log_{10} E \approx 78 . $$
 > A QV of 78 means about one error per 60 Mb; T2T-quality assemblies report QVs in this range. Merqury's second number, **completeness**, is the fraction of reliable read k-mers found in the assembly, and it catches missing sequence that QV cannot.
 
+**Try it: QV of a real assembly with Meryl (the calculation behind Merqury).** Reads and reference are the *E. coli* files from section 1.5. The collision-rate formula above gives $k = 16.05$ for $G = 4{,}629{,}812$ (`best_k.sh 4629812`), so $k = 17$. About 2 min of CPU time on a shared 2-core machine; a few GB of memory.
+
+```bash
+k=17
+meryl count k=$k threads=2 memory=4 output r1.meryl r1.fq            # reads
+meryl count k=$k threads=2 memory=4 output ref.meryl ref.fa          # assembly
+meryl greater-than 11 output r1.solid.meryl r1.meryl                 # drop error k-mers (valley at count 11)
+meryl difference output asm_only.meryl ref.meryl r1.solid.meryl      # assembly k-mers absent from the reads
+meryl intersect  output shared.meryl   r1.solid.meryl ref.meryl      # solid read k-mers found in the assembly
+for d in asm_only ref shared r1.solid; do echo $d; meryl statistics $d.meryl | grep distinct | head -1; done
+# merqury.sh r1.meryl ref.fa out   # wraps these steps and draws spectra plots; its R plotting step failed in this sandbox
+```
+
+```python
+import math
+asm_only, total, solid_shared, solid_reads, k = 17538, 4512590, 4495052, 4515317, 17
+E = 1 - (1 - asm_only / total) ** (1 / k)
+print(round(-10 * math.log10(E), 1), round(100 * solid_shared / solid_reads, 2))   # QV 36.4, completeness 99.55 %
+```
+
+The distinct counts from this run were 17,538 (assembly-only), 4,512,590 (assembly), 4,495,052 (shared) and 4,515,317 (solid read k-mers), giving **QV 36.4 and 99.55% completeness**. A QV this low for a finished genome is expected here: the reads come from a descendant clone (section 1.5), so every true difference from REL606 is counted as an "error" of the reference. With reads from the very individual that was assembled, the same calculation is how QV values of 60 and above are obtained for high-quality assemblies.
+
 k-mer GWAS tests presence or absence of each k-mer across samples. It captures SVs and sequence absent from the reference, at the cost of many correlated tests and harder interpretation: a significant k-mer must be assembled and placed before it means anything. It has been most useful in plants and bacteria, where reference genomes miss much of the variation.
 
 **Why k-mers scale.** Comparing two bacterial genomes by alignment is seconds; comparing 500,000 of them pairwise is not. A MinHash sketch of a few thousand hashes makes each comparison a set intersection, and skani extends the idea to accurate average nucleotide identity on fragmented metagenome-assembled genomes.
+
+**Try it: Mash sketches, distances and the formula.** Reproduces the Jaccard and distance relations of section 3.5 on real genomes (Mash 1.1; seconds on any machine). The second genome is *E. coli* K-12 MG1655 (GCF_000005845.2, NC_000913.3).
+
+```bash
+curl -L -o k12.fna.gz https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/000/005/845/GCF_000005845.2_ASM584v2/GCF_000005845.2_ASM584v2_genomic.fna.gz && zcat k12.fna.gz > k12.fa
+mash sketch -k 21 -s 10000 -o ref ref.fa            # REL606 genome
+mash sketch -k 21 -s 10000 -o k12 k12.fa
+mash sketch -r -m 2 -k 21 -s 10000 -o r1 r1.fq      # reads: -r read set, -m 2 drops singleton (mostly error) k-mers
+mash dist ref.msh r1.msh                            # reference vs reads
+mash dist ref.msh k12.msh                           # strain vs strain
+```
+
+Output columns are reference, query, distance, P-value and shared hashes. Observed: REL606 against the reads, $D = 0.00262$ with 8985/10000 shared hashes (Mash estimated 37.6x coverage for the reads); REL606 against K-12, $D = 0.00939$ with 6965/10000. Check the formula $D = -\ln\!\big(2j/(1+j)\big)/k$ by hand:
+
+```python
+import math
+for shared, name in [(8985, "reads"), (6965, "K-12")]:
+    j = shared / 10000
+    print(name, round(-math.log(2 * j / (1 + j)) / 21, 5))   # 0.00262 and 0.00939
+```
+
+The strain pair differs by under 1%, a reminder that Mash distance is an estimate of the per-base mutation rate, and that two strains of one species can share only 70% of their sketch hashes at $k = 21$.
 
 ### 3.1 Canonical k-mers, hashing, minimizers and syncmers
 
@@ -179,6 +311,19 @@ k-mer profiles of raw reads give reference-free QC before any alignment.
 > **Worked example: sex check from k-mer counts.** Median count of autosomal unique k-mers = 30. A sample shows X-unique median 15.5 and Y-unique median 14. Ratios: X/auto = 15.5/30 = 0.52, Y/auto = 14/30 = 0.47. Expected values: XY ≈ (0.5, 0.5), XX ≈ (1.0, ~0), X0 (Turner) ≈ (0.5, ~0), XXY ≈ (1.0, 0.5). This sample is XY. Thresholds should be calibrated on your own cohort (mapping noise gives XX samples a small non-zero Y ratio); a sample falling between classes (for example X/auto of 0.75) suggests mosaicism or contamination by a sample of the other sex.
 
 > **Worked example: expected k-mer coverage.** Reads of length $L = 150$ at 30× coverage give each genome position a k-mer coverage $\lambda_k = 30\times(150-21+1)/150 = 26.0$, because a read contributes $L-k+1$ k-mers per $L$ bases. This is the position of the homozygous peak, not 30. If counts are Poisson with mean 26.0, the chance a given single-copy k-mer is never sequenced is $e^{-26} = 5.1\times10^{-12}$, so for a 3 Gb genome essentially none are missed by chance; real gaps come from GC bias or mapping-like biases, not sampling.
+
+**Try it: profile the reads with Jellyfish and GenomeScope 2.0.** From the *E. coli* reads (section 1.5), count canonical 21-mers, export the histogram and fit the model. The reference is haploid, so ploidy is set to 1 with `-p 1` (GenomeScope 2.0 as packaged in Bioconda, binary `genomescope2`). Jellyfish took about 2 min of CPU time and 0.5 GB for this run; GenomeScope 14 s.
+
+```bash
+jellyfish count -C -m 21 -s 100M -t 2 -o r1.jf r1.fq      # -C canonical k-mers
+jellyfish stats r1.jf                                      # Distinct: 12,609,460  Total: 201,895,951
+jellyfish histo -t 2 r1.jf > r1.k21.histo
+sort -k2,2nr r1.k21.histo | head -3                        # 1 7608292 / 39 172749 / 2 312554
+genomescope2 -i r1.k21.histo -o gs_out -k 21 -p 1
+cat gs_out/summary.txt
+```
+
+What to expect: 7,608,292 of the 12,609,460 distinct k-mers occur once (sequencing errors), and the homozygous peak sits at a count of about 39 (GenomeScope fits 40.7). The expected position from section 3.4 is $\lambda_k = C\,(L-k+1)/L$; with roughly 50x coverage by 150 bp reads that predicts about 43, a little above the observed peak because some reads are shorter than 150 bp and some k-mers contain errors. GenomeScope reports a haploid length of 4.54 Mb (true genome 4.63 Mb, 1.8% lower), a read error rate of 0.29% and a model fit of 95.2-98.6%. The `kmc` equivalent of the count step is `kmc -k21 -t2 -m4 -ci1 -cs10000 r1.fq r1_kmc tmp/` followed by `kmc_tools transform r1_kmc histogram r1.histo` (not executed here).
 
 ### 3.5 Analysis models
 

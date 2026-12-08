@@ -58,6 +58,17 @@ Solve $100 f_T + 10 f_B = 64$ and $20 f_T + 200 f_B = 92$. From the first, $f_T 
 
 **Agretopicity** compares the mutant peptide with its wild-type version: if the wild-type binds with IC50 2,000 nM and the mutant with 50 nM, the ratio is 40, and T cells are less likely to have been made tolerant to it in the thymus.
 
+### 1.6 Public datasets for practice
+
+| Dataset | Accession | What it is | Size | Good for |
+|---|---|---|---|---|
+| MIRA / ImmuneCODE SARS-CoV-2 TCRβ | DOI 10.21417/ADPT2020COVID (resolves to the Adaptive Biotechnologies `covid-2020` data page); a per-epitope subset ships inside the `tcrdist3` 0.3 Python package | TCRβ sequences from T cells that responded to defined SARS-CoV-2 peptides, with V/J genes, donor HLA type and the epitope | The subset used below: 102 rows, about 60 kB | TCR clustering and specificity groups |
+| Emerson et al. 2017 healthy-donor repertoires | DOI 10.21417/B7001Z (immuneACCESS; paper [Emerson et al. 2017](https://doi.org/10.1038/ng.3822)) | Deep TCRβ repertoires of several hundred healthy adults with HLA typing and CMV serostatus | Gigabytes in total; download per sample | Diversity, overlap, HLA effects on repertoires |
+| VDJdb | `vdjdb.com` (TSV export from the site or from the project's release page) | Curated TCR sequences with known peptide and HLA | Tens of MB | Labelled TCR–epitope pairs, background for specificity models |
+| IEDB T-cell assays | `https://www.iedb.org/downloader.php?file_name=doc/tcell_full_v3.zip` | Assay-level T-cell epitope records, all species | 45 MB zip, 1.4 GB CSV (checked December 2026) | Epitope and HLA restriction lookups |
+| Racle et al. lymph-node RNA-seq | GEO GSE93722 | Bulk RNA-seq of lymph nodes from 4 melanoma patients (RSEM outputs) | 4.5 MB tar | Immune deconvolution |
+| 1000 Genomes 30x, NA12878 | ENA run ERR3239334 (listed in the project's `1000G_2504_high_coverage.sequence.index`) | Illumina NovaSeq whole genome, 113.7 Gbases, CRAM against GRCh38 | CRAM of tens of GB; slice the MHC remotely | HLA typing from a public sample |
+
 ## 2. Intermediate: tools
 
 {{< figure src="images/guide/g10_pipeline.png" caption="**Fig. 10.4 | A neoantigen prediction pipeline.** Somatic variants called from tumour and normal DNA (Mutect2, Strelka2) give mutant peptides (8–11-mers for class I). HLA alleles are typed from DNA or RNA (OptiType, HLA-HD), and binding or presentation is predicted for each peptide–allele pair (NetMHCpan-4.1; %Rank < 0.5 for strong binders). Tumour RNA-seq adds expression and allele-specific evidence. Candidates are filtered by expression, clonality (cancer cell fraction), agretopicity and stability before ranking (pVACtools). Schematic." >}}
@@ -78,6 +89,74 @@ In the HLA typing benchmark of [Claeys et al. 2023](https://doi.org/10.1186/s128
 **Why %Rank and not IC50.** Alleles differ in how strongly they bind peptides in general, so a fixed IC50 cut-off (such as 500 nM) selects many peptides for some alleles and few for others. %Rank compares a peptide's score with random natural peptides for the same allele and is comparable across alleles.
 
 **Pitfalls.** Typing from tumour DNA can miss an allele lost in the tumour (type from the normal); RNA-based typing fails for unexpressed alleles; clonotypes defined by CDR3 amino acids alone merge distinct clones, and those defined by one chain merge cells that share a β chain but differ in α.
+
+### 2.1 Try it on real data
+
+Three short analyses on public data, from raw file to the chapter's outputs: TCR specificity clustering (run), immune deconvolution of bulk RNA-seq (not executed here) and HLA typing (not executed here). Assumed machine: 8 cores, 32 GB.
+
+**A. TCRβ clustering with tcrdist3 on MIRA epitope-specific TCRs.** Dataset: the epitope NQKLIANQF file shipped in the `tcrdist3` 0.3 wheel (a subset of MIRA, DOI 10.21417/ADPT2020COVID). Install with `pip install tcrdist3` (Python 3.10 or later assumed; the run below used 3.13). Runtime a few seconds for 71 clones.
+
+```python
+import warnings; warnings.filterwarnings("ignore")
+import numpy as np, pandas as pd
+from pathlib import Path
+import tcrdist
+from tcrdist.repertoire import TCRrep
+
+d = Path(tcrdist.__file__).parent / "data/covid19"
+cols = ["subject", "cdr3_b_aa", "v_b_gene", "j_b_gene"]
+spec = pd.read_csv(d / "mira_epitope_133_102_NQKLIANQF.tcrdist3.csv")
+spec = spec[spec.cell_type == "PBMC"].dropna(subset=cols)[cols].drop_duplicates()
+bkg = (pd.read_csv(d / "m60_bkgd_test_input.csv").assign(subject="bkg")
+         .dropna(subset=cols)[cols].drop_duplicates())   # background set shipped with the package
+
+def nn_frac(df, radius=50):
+    tr = TCRrep(cell_df=df.assign(count=1), organism="human", chains=["beta"],
+                db_file="alphabeta_gammadelta_db.tsv", compute_distances=True)
+    D = tr.pw_beta.astype(float); np.fill_diagonal(D, np.inf)
+    return (D.min(axis=1) <= radius).mean(), len(D)   # share of TCRs with a neighbour
+
+print("epitope-specific", nn_frac(spec))
+for seed in (1, 2, 3):
+    print("background      ", nn_frac(bkg.sample(len(spec), random_state=seed)))
+```
+
+Sanity check. In the run (December 2026), 70% of the 71 epitope-specific clones had another clone within a TCRdist of 50, against 10–18% for three random background samples of the same size (the exact background figures depend on the seed). That gap is the signal that clustering exploits; a background-like sample showing 70% would point to an error in the input. The radius of 50 is illustrative: choose it by comparing against a background, as in section 3.1.
+
+**B. Immune deconvolution of GSE93722 with quanTIseq.**
+
+```bash
+wget https://ftp.ncbi.nlm.nih.gov/geo/series/GSE93nnn/GSE93722/suppl/GSE93722_RAW.tar
+tar xf GSE93722_RAW.tar          # four *.genes.results.txt.gz files (RSEM, Ensembl gene IDs)
+```
+
+```r
+# not executed here; needs immunedeconv (install from its GitHub repository) and org.Hs.eg.db
+library(immunedeconv); library(org.Hs.eg.db)
+files <- list.files(".", pattern = "genes.results.txt.gz$")
+tpm <- do.call(cbind, lapply(files, function(f) {
+  x <- read.delim(f); setNames(x$TPM, x$gene_id) }))
+colnames(tpm) <- sub("\\..*", "", sub("^GSM[0-9]+_", "", files))   # LAU125, LAU355, ...
+sym <- mapIds(org.Hs.eg.db, rownames(tpm), "SYMBOL", "ENSEMBL")
+tpm <- rowsum(tpm[!is.na(sym), ], sym[!is.na(sym)])      # sum Ensembl IDs per symbol
+res <- deconvolute(as.data.frame(tpm), method = "quantiseq", tumor = TRUE)
+print(res)
+colSums(res[, -1])                                       # should be close to 1
+```
+
+Sanity check: quanTIseq fractions sum to about 1 in every sample (the remainder is an uncharacterised-cell fraction), and the four lymph nodes should be dominated by lymphocytes (T and B cells), not by neutrophils or macrophages. The sample names (LAU125, LAU355, LAU1255, LAU1314) come from the GEO file names.
+
+**C. HLA typing with OptiType from a public genome.** Slice the MHC region (chr6:28–34 Mb) of NA12878 from the remote CRAM, convert to paired FASTQ and type. The CRAM is fetched region by region; samtools resolves the reference sequences from the EBI reference registry by checksum (needs internet). The slice is a few hundred MB and OptiType takes a few minutes.
+
+```bash
+U=https://ftp.sra.ebi.ac.uk/vol1/run/ERR323/ERR3239334/NA12878.final.cram
+samtools view -b -X $U $U.crai chr6:28000000-34000000 \
+  | samtools sort -n -@ 4 - \
+  | samtools fastq -1 NA12878_1.fq -2 NA12878_2.fq -0 /dev/null -s /dev/null -n -
+OptiTypePipeline.py -i NA12878_1.fq NA12878_2.fq --dna -v -o optitype -p NA12878
+```
+
+Sanity check: `optitype/*/NA12878_result.tsv` has one row with six alleles (A1, A2, B1, B2, C1, C2) at two-field resolution; a homozygous locus repeats the same allele. Compare against an independent typing of the same sample (for example from the benchmark of [Claeys et al. 2023](https://doi.org/10.1186/s12864-023-09351-z)) before trusting it. Slicing only the MHC region can drop reads that map elsewhere, so a locus with low read support deserves a re-run on the full BAM.
 
 ## 3. Advanced
 
@@ -153,7 +232,7 @@ It is 0 for no shared clones and 1 for identical frequencies, and it weights big
 > | $q=1$ | $\exp(1.030) = 2.80$ | $\exp(1.302) = 3.68$ |
 > | $q=2$ | $1/(0.25+0.09+0.04) = 2.63$ | $1/(0.49 + 10 \times 0.0009) = 2.00$ |
 >
-> C has more clones at $q=0$ and $q=1$, but at $q=2$ it is less diverse than A, because the 70-cell clone dominates. The ranking flips with $q$, so one number would mislead. Rarefying to 10 cells gives expected richness 2.88 for A and 3.74 for C; at 20 cells it is 2.99 and 5.92. A is nearly saturated at 3 clones, and C keeps rising towards 11 as more cells are drawn: C's low-abundance tail is the part that depends on depth.
+> C has more clones at $q=0$ and $q=1$, but at $q=2$ it is less diverse than A, because the 70-cell clone dominates. The ranking flips with $q$, so one number would mislead. Rarefying to 10 cells gives expected richness 2.88 for A and 3.73 for C; at 20 cells it is 2.99 and 5.92. A is nearly saturated at 3 clones, and C keeps rising towards 11 as more cells are drawn: C's low-abundance tail is the part that depends on depth.
 
 > **Worked example: overlap.** Four clone types seen in two samples. $X = (50, 30, 20, 0)$ and $Y = (10, 0, 40, 50)$ cells, so $p_X = (0.5, 0.3, 0.2, 0)$ and $p_Y = (0.1, 0, 0.4, 0.5)$. Cross term: $\sum p_X p_Y = 0.05 + 0 + 0.08 + 0 = 0.13$. Squares: $\sum p_X^2 = 0.38$ and $\sum p_Y^2 = 0.42$. So $C_{MH} = 2 \times 0.13/(0.38 + 0.42) = 0.325$. Jaccard counts the 2 shared of 4 clones, 0.50. The two indices differ because only a minor share of Y's cells belongs to clones also found in X, and Morisita–Horn sees that.
 
@@ -174,6 +253,86 @@ Always rarefy (or use coverage-based methods) before comparing overlap, because 
 | Hill-number and Chao estimators | Sampling is multinomial; unseen clones inferred from singletons and doubletons | Diversity, rarefaction, richness | Chao1, iNEXT, immunarch | Rare-clone estimates are unstable at low depth |
 
 **Which to choose.** For a new neoantigen use binding or presentation predictors to shortlist peptides and an assay to test T-cell response, not a TCR–epitope model. For TCR specificity clusters use distance clustering with a Pgen-aware background. For diversity use Hill numbers at $q=0,1,2$ on rarefied data, plus an estimator such as Chao1 for richness. For deconvolution pick the method whose reference matches your tissue.
+
+### 3.6 Code: diversity, rarefaction and overlap
+
+The formulas of section 3.4 in NumPy and SciPy. This runs as is and reproduces the worked examples (A = 50, 30, 20 cells; C = one clone of 70 and ten of 3).
+
+```python
+import numpy as np
+from scipy.special import comb
+
+def hill(n, q):
+    p = np.asarray(n, float) / np.sum(n); p = p[p > 0]
+    return np.exp(-(p * np.log(p)).sum()) if q == 1 else (p ** q).sum() ** (1 / (1 - q))
+
+def rarefy(n, m):                      # expected richness in a subsample of m cells
+    n = np.asarray(n); N = n.sum()
+    return (1 - comb(N - n, m) / comb(N, m)).sum()
+
+def morisita_horn(x, y):
+    px, py = np.asarray(x, float) / sum(x), np.asarray(y, float) / sum(y)
+    return 2 * (px * py).sum() / ((px ** 2).sum() + (py ** 2).sum())
+
+def chao1(n):
+    n = np.asarray(n); f1, f2 = (n == 1).sum(), (n == 2).sum()
+    return (n > 0).sum() + f1 ** 2 / (2 * f2)
+
+A, C = [50, 30, 20], [70] + [3] * 10
+print([(q, round(hill(A, q), 2), round(hill(C, q), 2)) for q in (0, 1, 2)])
+print(round(rarefy(A, 10), 3), round(rarefy(C, 10), 3))
+print(round(morisita_horn([50, 30, 20, 0], [10, 0, 40, 50]), 3))
+print(chao1([1] * 500 + [2] * 100 + [5] * 200))
+```
+
+Output (run, December 2026): Hill numbers 3.0/11.0, 2.8/3.68 and 2.63/2.0 for $q = 0, 1, 2$ (the ranking flips at $q = 2$); rarefied richness at 10 cells 2.881 for A and 3.735 for C; Morisita–Horn 0.325; Chao1 2050.0 for 500 singletons, 100 doubletons and 200 larger clones (the example of section 1.3). For real repertoires the immunarch or iNEXT packages do the same with confidence intervals.
+
+### 3.7 Code: neoantigen candidates with pVACseq
+
+Two pieces: enumerate the mutant peptides (reproducing the count of section 1.5), then run pVACseq on a VEP-annotated VCF.
+
+```python
+def mutant_peptides(protein, pos, lengths=(8, 9, 10, 11)):   # pos is 0-based
+    out = set()
+    for L in lengths:
+        for s in range(pos - L + 1, pos + 1):
+            if s >= 0 and s + L <= len(protein):
+                out.add(protein[s:s + L])
+    return out
+
+protein = "M" + "ACDEFGHIKLMNPQRSTVWY" * 3      # a toy 61-residue protein
+n = len(mutant_peptides(protein, 30))
+print(n, n * 6)                                  # 38 peptides, 228 peptide-allele pairs
+```
+
+```bash
+# not executed here; requires VEP with the Frameshift and Wildtype plugins, pVACtools
+# and a NetMHCpan installation or the IEDB tools (see the pVACtools documentation)
+vep --input_file somatic.vcf --output_file somatic.vep.vcf --format vcf --vcf \
+    --symbol --terms SO --tsl --hgvs --fasta GRCh38.fa --offline --cache \
+    --plugin Frameshift --plugin Wildtype
+pvacseq run somatic.vep.vcf TUMOR_SAMPLE "HLA-A*02:01,HLA-A*24:02,HLA-B*07:02,HLA-B*15:02,HLA-C*07:02,HLA-C*08:01" \
+    NetMHCpan pvacseq_out -e1 8,9,10,11 -t 8 --normal-sample-name NORMAL_SAMPLE
+```
+
+The first block returns 38 peptides and 228 pairs, matching the worked example. In the pVACseq command the allele list must be the patient's own typing (section 2.1 C, from the normal sample), and the VCF needs tumour RNA coverage fields added (`vcf-expression-annotator`) if expression filtering is wanted. Check `pvacseq run --help` for the algorithm names accepted by your version; the HLA alleles above are placeholders, not a recommendation.
+
+### 3.8 Code: deconvolution as non-negative least squares
+
+The two-gene example of section 1.4 solved the way CIBERSORT-style methods do, with the non-negativity constraint (SciPy). It runs as is.
+
+```python
+import numpy as np
+from scipy.optimize import nnls
+
+S = np.array([[100, 10],      # gene X: T cell, B cell
+              [20, 200]], float)   # gene Y
+bulk = np.array([64, 92], float)
+f, resid = nnls(S, bulk)
+print(f.round(3), round(resid, 6))   # [0.6 0.4] 0.0
+```
+
+The solution is $f_T = 0.6$, $f_B = 0.4$ with zero residual, as derived by hand. With hundreds of genes the residual is no longer zero and the signature matrix dominates accuracy: change a row of `S` by 20% and watch the fractions move.
 
 ## 4. Future directions (2024–2026)
 

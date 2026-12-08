@@ -66,6 +66,26 @@ Two terms need to be kept apart from the start. A **cell type** is a relatively 
 >
 > Two lessons follow. Adding cells cannot repair the problem: as $m \to \infty$ the group is worth at most $k/\rho = 100$ observations here. And the problem is not a matter of taste: it is the single-cell version of the relatedness problem in GWAS, where treating relatives as independent inflates test statistics. Squair and colleagues ([Squair et al. 2021](https://doi.org/10.1038/s41467-021-25960-2)) benchmark single-cell differential-expression methods and show that those ignoring donor-level variation produce inflated false discoveries; Zimmerman and colleagues ([Zimmerman et al. 2021](https://doi.org/10.1038/s41467-021-21038-1)) propose a mixed-model correction for the same bias.
 
+**Code: the worked example as a simulation.** The block below draws donor baselines and cells with the stated $\rho$, applies no true group difference, and counts how often a cell-level $t$-test and a donor-level $t$-test reject at 0.05. It ran in about a minute on 2 cores (numpy 2, scipy 1.18); one run with seed 1 gave 0.846 and 0.046, matching the 84.5% and 5% above within Monte Carlo error (about 0.8 percentage points for 2,000 repetitions).
+
+```python
+import numpy as np
+from scipy import stats
+
+rng = np.random.default_rng(1)
+
+def false_positive_rates(k=5, m=2000, rho=0.05, reps=2000):
+    fp_cell = fp_pb = 0
+    for _ in range(reps):
+        donor = rng.normal(0, np.sqrt(rho), size=(2, k, 1))         # donor baselines, same mean in both groups
+        x = donor + rng.normal(0, np.sqrt(1 - rho), size=(2, k, m))  # k donors x m cells per group
+        fp_cell += stats.ttest_ind(x[0].ravel(), x[1].ravel()).pvalue < 0.05   # every cell is a replicate
+        fp_pb += stats.ttest_ind(x[0].mean(1), x[1].mean(1)).pvalue < 0.05     # donor means are the replicates
+    return fp_cell / reps, fp_pb / reps
+
+print(false_positive_rates())   # about (0.85, 0.05)
+```
+
 > [!TIP] Bridge from statistical genetics: the same objects under different names
 >
 > | Population genomics | Single-cell and spatial |
@@ -113,6 +133,28 @@ Almost every model used for single-cell and spatial data is a way of respecting 
 | Soft clustering of PCA embeddings | Batch shifts are removable by iterative cluster-wise correction | Integration of batches before clustering | Harmony ([Korsunsky et al. 2019](https://doi.org/10.1038/s41592-019-0619-0)) | Corrects the embedding, not the counts; over-correction possible |
 
 **Which to choose.** Start from the question. For "does gene expression differ between conditions in cell type $k$", use pseudobulk with the donor as replicate; move to a mixed model when donors have very unequal cell numbers or when you need the within-donor structure. For "does the proportion of cell type $k$ change", use a compositional or neighbourhood model, never a $t$-test on cell counts, because the proportions sum to one and a rise in one type forces a fall in the others. For "which cells are similar across batches", use an integration model, and accept that its output (a corrected embedding) is for visualisation and clustering, not for testing. If batch and condition coincide (Fig. 6a of Section 2), no model in this table can help.
+
+**Code: pseudobulk with the donor as replicate.** Sum raw counts per donor and condition within one cell type, then fit a negative binomial GLM with PyDESeq2 ([Muzellec et al. 2023](https://doi.org/10.1093/bioinformatics/btad547)). The aggregation (`scanpy.get.aggregate`, scanpy 1.13) and the PyDESeq2 calls (version 0.7) were run on a toy table and, with a hand-written loader, on real donors in Section 1.9; the AnnData in this block is a placeholder for your own object.
+
+```python
+import scanpy as sc
+from pydeseq2.dds import DeseqDataSet
+from pydeseq2.ds import DeseqStats
+
+# adata.layers["counts"] holds raw counts; adata.obs has "donor", "condition", "cell_type"
+sub = adata[adata.obs["cell_type"] == "CD14+ Monocytes"]
+pb = sc.get.aggregate(sub, by=["donor", "condition"], func="sum", layer="counts")
+counts = pb.to_df(layer="sum").round().astype(int)          # donor-condition x gene
+counts = counts.loc[:, counts.sum(0) >= 10]                 # drop near-empty genes
+dds = DeseqDataSet(counts=counts, metadata=pb.obs, design="~ condition", quiet=True)
+dds.deseq2()
+res = DeseqStats(dds, contrast=["condition", "stim", "ctrl"], quiet=True)
+res.summary()
+print(res.results_df.sort_values("pvalue").head())
+```
+
+For paired designs (the same donor measured in both conditions) use `design="~ donor + condition"`, as in Section 1.9.
+
 
 ## 1.6 Research directions and applications
 
@@ -167,3 +209,104 @@ A lab has 2 patients and 2 controls, with 20,000 cells each, and reports 1,800 "
 **Answer.** The test treats 40,000 cells per group as independent, but the replicate is the donor: the test has only 2 versus 2 independent units, and the correlation among cells of a donor inflates the statistic (Section 1.2). The minimum change is to aggregate counts per donor and cell type (pseudobulk) and test at donor level, which will usually return far fewer genes and, with 2 versus 2, very little power. The real fix is more donors; the existing data can then serve as hypothesis-generating, and only genes that are consistent in direction across all four donors deserve follow-up.
 
 </details>
+
+
+## 1.8 Public datasets for this chapter
+
+Every dataset below is public and was checked to resolve in December 2026 (sizes are those of the files named, taken from the servers' headers or directory listings).
+
+| Dataset | Accession | What it is | Size | Good for |
+|---|---|---|---|---|
+| 10x Genomics 1k PBMCs, v3 chemistry | File `pbmc_1k_v3_filtered_feature_bc_matrix.h5` on `cf.10xgenomics.com` | Human peripheral blood cells from one healthy donor; 1,222 cells called by Cell Ranger | 5.4 MB (matrix); 5.5 GB (FASTQ) | First look at a count matrix: sparsity, library size, QC |
+| 10x Genomics 3k PBMCs | File `pbmc3k_filtered_gene_bc_matrices.tar.gz`; scanpy loader `sc.datasets.pbmc3k()` | The classic PBMC tutorial dataset, about 2,700 cells | 7.6 MB | Clustering and annotation tutorials |
+| Multiplexed lupus PBMC (Kang et al.) | GEO GSE96583 | PBMCs pooled from several donors and demultiplexed by genotype; in the batch-2 library, 8 donors each with control and interferon-stimulated cells | 73 MB (`GSE96583_RAW.tar`) | Donor-level (pseudobulk) tests, Section 1.9 |
+| Cell hashing (Stoeckius et al.) | GEO GSE108313 | Antibody-oligo hashtags used to multiplex eight samples in one droplet run | 60 MB (`GSE108313_RAW.tar`) | Sample multiplexing and multiplet calling (Section 2) |
+| Mouse organogenesis, sci-RNA-seq3 (Cao et al.) | GEO GSE119945 | About 2 million cells from 61 mouse embryos, E9.5 to E13.5 | 3.7 GB (`GSE119945_gene_count.txt.gz`) | Million-cell scale; combinatorial indexing |
+
+## 1.9 Try it on real data
+
+**Question.** Does a cell-level test give false positives when the donors are the replicates, and does a donor-level test fix it? This repeats the simulation of Section 1.2 on real cells.
+
+**Dataset.** GEO GSE96583, batch 2 (Kang et al.): PBMCs from 8 donors, one library of control cells (14,619 barcodes) and one of interferon-stimulated cells (14,446 barcodes), with donor, cell type and singlet/doublet labels in a supplementary table. About 73 MB of downloads.
+
+```bash
+mkdir -p data/kang && cd data/kang
+B=https://ftp.ncbi.nlm.nih.gov/geo/series/GSE96nnn/GSE96583/suppl
+wget $B/GSE96583_RAW.tar $B/GSE96583_batch2.total.tsne.df.tsv.gz $B/GSE96583_batch2.genes.tsv.gz
+tar xf GSE96583_RAW.tar GSM2560248_2.1.mtx.gz GSM2560248_barcodes.tsv.gz \
+                         GSM2560249_2.2.mtx.gz GSM2560249_barcodes.tsv.gz
+cd ../..
+```
+
+**Environment.** Python 3.13, numpy 2.5, scipy 1.18, pandas 3.0, scanpy 1.13 and pydeseq2 0.7 (`pip install scanpy pydeseq2`). Run on 2 cores with a memory limit of 8 GB shared with other jobs; each of the two scripts below took about 2 minutes. The first version of the script densified the matrix before filtering genes and was killed for memory, so keep the gene filter before `toarray()`.
+
+**Step 1: load one cell type from one library.** The condition is taken from the file, not from the metadata table: 313 barcodes occur in both libraries, and the table lists each only once, so those cells are dropped from the stimulated library.
+
+```python
+import itertools, numpy as np, pandas as pd, scipy.io, scipy.sparse
+from scipy import stats
+
+D = "data/kang/"
+genes = pd.read_csv(D + "GSE96583_batch2.genes.tsv.gz", sep="\t", header=None, names=["id", "symbol"])
+meta = pd.read_csv(D + "GSE96583_batch2.total.tsne.df.tsv.gz", sep="\t")   # index = barcode
+ctrl_bc = set(pd.read_csv(D + "GSM2560248_barcodes.tsv.gz", header=None)[0])
+
+def load(gsm, cond, cell_type):
+    X = scipy.io.mmread(D + gsm + ".mtx.gz").T.tocsr()                      # cells x genes
+    bc = pd.read_csv(D + gsm.split("_")[0] + "_barcodes.tsv.gz", header=None)[0].values
+    m = meta.reindex(bc)
+    ok = ((m["cell"] == cell_type) & (m["multiplets"] == "singlet")).values
+    if cond == "stim":
+        ok &= ~np.isin(bc, list(ctrl_bc))
+    return X[ok], m.loc[ok, "ind"].astype(str).values                       # counts, donor label
+
+def pseudobulk(X, ind):
+    donors = sorted(set(ind))
+    return donors, np.vstack([np.asarray(X[ind == d].sum(0)).ravel() for d in donors])
+```
+
+**Step 2: a null experiment.** Take the 5,161 CD4 T cells of the control library (the 8 donors contribute 158 to 1,182 cells each). No treatment separates them, so any "difference" between two random groups of 4 donors is a false positive. All 35 distinct 4-versus-4 splits are tested on the 2,256 genes detected in more than 5% of cells, once treating cells as replicates (Welch $t$-test on log-normalised values) and once treating donor means as replicates.
+
+```python
+X, ind = load("GSM2560248_2.1", "ctrl", "CD4 T cells")
+lib = np.asarray(X.sum(1)).ravel()
+keep = np.asarray((X > 0).mean(0)).ravel() > 0.05                 # filter genes BEFORE densifying
+L = (scipy.sparse.diags(1e4 / lib) @ X)[:, keep].tocsr()
+L.data = np.log1p(L.data); L = L.toarray()
+donors = sorted(set(ind)); pb = np.vstack([L[ind == d].mean(0) for d in donors])
+fp_cell, fp_pb = [], []
+for g1 in itertools.combinations(range(8), 4):
+    if 0 not in g1: continue                                       # each split once
+    g2 = [i for i in range(8) if i not in g1]
+    m1 = np.isin(ind, [donors[i] for i in g1])
+    fp_cell.append(np.mean(stats.ttest_ind(L[m1], L[~m1], axis=0, equal_var=False).pvalue < 0.05))
+    fp_pb.append(np.mean(stats.ttest_ind(pb[list(g1)], pb[g2], axis=0).pvalue < 0.05))
+print(len(fp_cell), "splits;", L.shape[1], "genes; cell-level", round(np.mean(fp_cell), 3),
+      "pseudobulk", round(np.mean(fp_pb), 3))
+```
+
+**Sanity check.** The output was `35 splits; 2256 genes; cell-level 0.234 pseudobulk 0.047`: a nominal 5% test rejects for 23% of genes when cells are the replicates, and for 4.7% when donors are. Splits share donors and genes are correlated, so treat these as descriptive rates, not independent trials. A rate near 5% for the donor-level test is what a valid test must give.
+
+**Step 3: a real effect, tested at donor level.** Interferon stimulation is a large, known effect, so the same pipeline should find many genes. Sum counts per donor and condition in CD14+ monocytes (16 pseudobulk samples) and fit `~ ind + stim`, which pairs each donor's control and stimulated samples.
+
+```python
+from pydeseq2.dds import DeseqDataSet
+from pydeseq2.ds import DeseqStats
+
+rows, labels = [], []
+for gsm, cond in [("GSM2560248_2.1", "ctrl"), ("GSM2560249_2.2", "stim")]:
+    X, ind = load(gsm, cond, "CD14+ Monocytes")
+    donors, M = pseudobulk(X, ind)
+    rows.append(M); labels += [(d, cond) for d in donors]
+cnt = pd.DataFrame(np.vstack(rows).astype(int), columns=genes["symbol"],
+                   index=[f"{d}_{c}" for d, c in labels])
+cnt = cnt.loc[:, ~cnt.columns.duplicated()]
+md = pd.DataFrame(labels, columns=["ind", "stim"], index=cnt.index)
+cnt = cnt.loc[:, cnt.sum(0) >= 10]
+dds = DeseqDataSet(counts=cnt, metadata=md, design="~ind + stim", quiet=True, n_cpus=1); dds.deseq2()
+res = DeseqStats(dds, contrast=["stim", "stim", "ctrl"], quiet=True); res.summary()
+r = res.results_df.sort_values("pvalue")
+print(cnt.shape, r.head(5)[["log2FoldChange", "padj"]], "padj<0.05:", int((r.padj < 0.05).sum()), "of", len(r))
+```
+
+**Sanity check.** The table has shape `(16, 9986)`; the top genes were `CCL8`, `DYNLT1`, `ISG20`, `SSB` and `IL1RN` (CCL8, ISG20 and IL1RN are interferon-responsive; log2 fold changes up to 9.8 for CCL8), and 3,353 of 9,986 genes had an adjusted $p$ below 0.05. Many hits are expected here because the effect is a strong, shared response; the null experiment above shows that the method does not manufacture hits when there is none.

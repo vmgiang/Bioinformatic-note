@@ -95,6 +95,21 @@ In a DMS the *variant* is the barcode. A library of amino-acid substitutions is 
 >
 > Step 4. Poisson error on the log-ratio: $\mathrm{SE} = \sqrt{1/c_{\text{in}} + 1/c_{\text{sel}} + 1/c_{\text{wt,in}} + 1/c_{\text{wt,sel}}}\,/\ln 2$. M2: $0.033$; M1: $0.016$; M3: $0.201$. M3's interval $-0.17 \pm 0.39$ spans zero, so the score is uninformative, while M1 has $z = -2.0$ yet an effect of only 0.007 on the normalised scale: significance is not the same as effect size. Use the error to *weight* a variant, never as the only filter.
 
+### 1.6 Public datasets to practise on
+
+Files below were opened or listed in December 2026; sizes are what the servers report.
+
+| Dataset | Accession or path | What it is | Size | Good for |
+|---|---|---|---|---|
+| DepMap Public CRISPR release | portal downloads page (`depmap.org/portal/data_page/?tab=allData`); files `CRISPRGeneEffect.csv`, `AchillesCommonEssentialControls.csv`, `AchillesNonessentialControls.csv`; raw guide counts and the guide and screen maps are separate files whose names change between releases (an older release used `Achilles_raw_readcounts.csv`) | Genome-wide CRISPR knockout screens of hundreds of cancer cell lines, gene-effect scores from Chronos, plus per-release control gene lists | Not measured: command-line requests to the portal returned a bot-verification page, so download in a browser | Is my gene essential in my cell type; benchmarking a new score |
+| HAP1 TKOv3 example counts | `reads_hap1.txt` in `github.com/hart-lab/bagel` | One HAP1 fitness screen: 71,090 guide rows, a T0 column and three T18 replicates | 3.6 MB | BAGEL2 end to end; fold-change and Bayes-factor steps |
+| Hart reference gene sets | `CEGv2.txt` and `NEGv1.txt` in `github.com/hart-lab/bagel` | 684 core-essential and 926 non-essential genes (tab-separated: `GENE`, `HGNC_ID`, `ENTREZ_ID`) | 15 KB for `CEGv2.txt` | Positive and negative controls for precision–recall (section 2.5) |
+| MAGeCK leukemia demo | `leukemia.new.csv` at `sourceforge.net/projects/mageck/files/example/` | Guide counts for HL60 and KBM7 leukemia cell lines, initial and final samples; 73,151 guide rows. The MAGeCK paper analysed public screens in these two lines ([Li et al. 2014](https://doi.org/10.1186/s13059-014-0554-4)) | 2.9 MB | `mageck test` and `mageck mle` |
+| MaveDB score set `urn:mavedb:00000001-a-1` | `api.mavedb.org/api/v1/score-sets/urn:mavedb:00000001-a-1/scores` | *UBE2I* deep mutational scan by yeast complementation, imputed and refined scores for 3,180 variants (159 synonymous), CC0 ([Weile et al. 2017](https://doi.org/10.15252/msb.20177908)) | 0.5 MB CSV | Reading a score table: score, standard error, synonymous and missense variants |
+| Enrich2 BRCA1 example | `github.com/FowlerLab/Enrich2-Example` | Subset of a *BRCA1* RING-domain DMS ([Starita et al. 2015](https://doi.org/10.1534/genetics.115.175802)): FASTQ barcode reads for an input library and two replicates, each with selection rounds 2 and 5, plus a barcode map | 87 MB | Enrich2 from FASTQ to variant scores |
+
+The DiMSum package also carries a built-in demo of the variant-count to fitness stage (`DiMSum --runDemo T`, section 3.6).
+
 ## 2. Intermediate: the workflow for pooled screens
 
 ### 2.1 Steps
@@ -167,13 +182,95 @@ Fig. 17.1 shows how precision falls with the true fraction of essential genes, a
 
 {{< figure src="images/guide/g17_precision.png" caption="**Fig. 17.1 | Precision on reference sets overstates precision among new hits.** Worked example of section 2.5: a call rule with true-positive rate 0.85 and false-positive rate 0.04 on reference essential and non-essential genes. **a**, Precision against the fraction π of genes that are truly essential: 0.955 on the balanced reference sets (π = 0.5), 0.70 at π = 0.10 and 0.53 at π = 0.05. **b**, Bayes factors per guide log fold-change bin, from 600 reference essential and 600 non-essential guides, as used by BAGEL; a gene score sums its guides' log Bayes factors. Values computed from the example." >}}
 
+### 2.6 Try it on real data
+
+Three small, public inputs take you from FASTQ to a ranked gene list and a precision–recall curve. Tested December 2026 on 2 CPU cores and 7 GB of memory shared with other jobs (so the times are pessimistic), Python 3.13, MAGeCK 0.5.9.5, BAGEL2 from the `master` branch of `hart-lab/bagel`.
+
+**Step 1: install and count reads (MAGeCK `count`).** MAGeCK is normally installed with `conda install -c bioconda mageck`; it was not on PyPI (December 2026), but the SourceForge release tarball installs with pip. The tarball includes a 2,550-guide library and two tiny FASTQ files.
+
+```bash
+curl -L -o mageck.tgz https://sourceforge.net/projects/mageck/files/0.5/mageck-0.5.9.5.tar.gz/download
+tar xzf mageck.tgz && cd liulab-mageck-*/ && pip install . && cd demo/demo2
+mageck count -l library.txt -n demo --sample-label L1,CTRL --fastq test1.fastq test2.fastq   # about 2 s
+head -4 demo.count.txt          # sgRNA, Gene, L1, CTRL
+cat demo.countsummary.txt
+```
+
+Sanity check: `demo.countsummary.txt` reports 2,500 reads per file, about 58% mapped, 2,550 guides, and a Gini index of 0.53 (L1) and 0.49 (CTRL); this toy library is deliberately sparse, so about half the guides have zero counts. A real screen should map most reads and have far fewer zeros (section 2.2).
+
+**Step 2: gene ranking (MAGeCK `test`) on a real count table.** `leukemia.new.csv` has 73,151 guides and four count columns (HL60 and KBM7, initial and final).
+
+```bash
+curl -L -o leukemia.new.csv https://sourceforge.net/projects/mageck/files/example/leukemia.new.csv/download   # 2.9 MB
+mageck test -k leukemia.new.csv -t HL60.final,KBM7.final -c HL60.initial,KBM7.initial -n leuk
+head -3 leuk.gene_summary.txt   # id, num, neg|score, neg|p-value, neg|fdr, neg|rank, ...
+```
+
+Run time: about 25 minutes here, mostly in the two RRA runs, which competed with other jobs on the shared machine (not timed on an idle machine). Sanity check: 7,115 genes are tested; 404 are negatively selected at FDR below 0.05 (497 below 0.1) and only 9 positively selected at FDR below 0.1. The top ranks are ribosomal genes (`RPL3`, `RPL8`, `RPS2`, `RPS18`); `MYC` ranks 134, while `TP53` (rank 6,832, FDR 1) and `GAPDH` (rank 1,211) are not called. To see cell-line-specific hits, run the test one line at a time (`-t KBM7.final -c KBM7.initial`); the MAGeCK paper reports `BCR` and `ABL1` as KBM7-specific, which this pooled test dilutes (`BCR` rank 643, `ABL1` rank 2,113, both FDR above 0.1 when the two lines are pooled). The per-line run was not repeated here.
+
+**Step 3: BAGEL2 on a HAP1 fitness screen.** BAGEL2 is a Python script (needs `click`, `numpy`, `pandas`, `scipy`, `scikit-learn`). With numpy 2.5 the `bf` step failed on a removed function (`np.in1d`); numpy 2.2 and pandas 3.1 worked.
+
+```bash
+git clone --depth 1 https://github.com/hart-lab/bagel && cd bagel
+pip install click scikit-learn pandas scipy "numpy<2.3"
+python BAGEL.py fc -i reads_hap1.txt -o hap1-t18 -c 1                                  # fold changes, 1 min
+python BAGEL.py bf -i hap1-t18.foldchange -o hap1-t18.bf -e CEGv2.txt -n NEGv1.txt -c 1,2,3   # Bayes factors
+python BAGEL.py pr -i hap1-t18.bf -o hap1-t18.pr -e CEGv2.txt -n NEGv1.txt             # precision-recall
+```
+
+`bf` plus `pr` took 4 minutes on the loaded machine. Sanity checks: `hap1-t18.bf` has 18,056 genes; 96% of the 646 reference core-essential genes found in the screen have a Bayes factor above 0, against 0.75% (6 of 797) of the non-essential reference genes; 2,053 genes in all have a Bayes factor above 0. The `.pr` file has columns `Gene`, `BF`, `Recall`, `Precision`, `FDR`: at a Bayes factor of −10.8 it reports precision 0.951 (FDR 0.049) at recall 0.988, where about 3,000 genes are called. Compare that with the 2,053 genes at Bayes factor above 0: a 5% FDR measured on the reference sets is a looser cut than the usual positive-BF rule, which is the caution of section 2.5.
+
+**Step 4: copy-number correction (CRISPRcleanR, R, not executed here).** CRISPRcleanR needs the guide-to-genome library annotation for your library (shipped for several libraries; for others it is a table you supply). The calls below are the ones the BAGEL2 pipeline script uses (`pipeline-script-example/run_bagel_crisprcleanr.py` in the same repository):
+
+```r
+library(CRISPRcleanR)
+# librarydata: data frame of guide annotation (e.g. data(KY_Library_v1.0); librarydata <- KY_Library_v1.0)
+norm  <- ccr.NormfoldChanges("screen.readcount.tsv", min_reads = 30,
+                             libraryAnnotation = librarydata, ncontrols = 1, outdir = "./")
+gw    <- ccr.logFCs2chromPos(norm$logFCs, librarydata)           # sort guides by genomic position
+clean <- ccr.GWclean(gw, display = FALSE, label = "screen")      # segment and mean-centre biased regions
+corrected <- clean$corrected_logFCs                              # feed into BAGEL2 or gene summary
+```
+
+The repository's example (`python run_bagel_crisprcleanr.py -i HAP1-TKOv3-EXAMPLE.txt -s HAP1-TKOv3-EXAMPLE-SCREENINFO.txt -o HAP1-TKOv3-bagel`) chains this correction with BAGEL2; it needs R with CRISPRcleanR installed and was not run here.
+
 ## 3. Advanced
 
 ### 3.1 Gene-level models, benchmarks and DepMap
 
 **MAGeCK** ([Li et al. 2014](https://doi.org/10.1186/s13059-014-0554-4)) models guide counts with a negative binomial and aggregates by robust rank aggregation (RRA); the MLE module fits a design matrix and returns a $\beta$ score per gene and condition ([Li et al. 2015](https://doi.org/10.1186/s13059-015-0843-6)). The worked RRA example is in the [single-cell chapter](../single-cell/#36-pooled-crispr-screens-with-a-bulk-readout-mageck).
 
+**Run it (MAGeCK MLE, command line, not executed to completion here).** The design matrix has one row per sample and one column per coefficient: a `baseline` column of ones shared by all samples, then one column per condition that is 1 for the samples it applies to. The matrix below ships with the MAGeCK demos and fits a shared baseline plus a separate $\beta$ for the final HL60 and final KBM7 samples relative to their initial samples:
+
+```bash
+# designmat.txt (tab-separated), from the MAGeCK demo5 folder
+# Samples        baseline  HL60_HAEMATOPOIETIC_AND_LYMPHOID_TISSUE  KBM7
+# HL60.initial   1         0                                        0
+# KBM7.initial   1         0                                        0
+# HL60.final     1         1                                        0
+# KBM7.final     1         0                                        1
+mageck mle -k leukemia.new.csv -d designmat.txt -n beta_leukemia --permutation-round 2
+```
+
+The command is the one in the MAGeCK demo scripts. It was started on the 73,151-guide table (the `leukemia.new.csv` file of section 2.6) and stopped after about 25 minutes on the shared 2-core machine, still inside its permutation rounds, so no output is reported; budget well over 10 minutes and use `--threads` or a smaller `--permutation-round` for a first look.
+
+
 **BAGEL2** ([Kim and Hart 2021](https://doi.org/10.1186/s13073-020-00809-3)) keeps the supervised Bayes-factor idea but widens the dynamic range of Bayes factors so that tumour suppressors (genes whose loss *enhances* growth) can be detected, adds a multi-target correction for guides with off-target sites, and cross-validates about ten times faster than the earlier bootstrap. Its authors present it as the new state of the art for CRISPR knockout fitness screens; the evidence is their own benchmark on the reference sets, so repeat that comparison on your data.
+
+**Reference-set precision from a real BAGEL2 run (Python, executed).** Section 2.5 argued that precision measured on balanced reference sets overstates precision among new hits. Using the HAP1 Bayes factors from section 2.6, the true-positive and false-positive rates at a Bayes factor above 0 give the genome-wide precision for an assumed essential fraction $\pi$:
+
+```python
+import pandas as pd
+bf  = pd.read_csv("hap1-t18.bf", sep="\t").set_index("GENE")["BF"]
+ceg = set(pd.read_csv("CEGv2.txt", sep="\t")["GENE"]); neg = set(pd.read_csv("NEGv1.txt", sep="\t")["GENE"])
+tpr = (bf[bf.index.isin(ceg)] > 0).mean()        # 0.961 of 646 reference essential genes
+fpr = (bf[bf.index.isin(neg)] > 0).mean()        # 0.0075 of 797 reference non-essential genes
+for pi in (0.5, 0.10, 0.05):                     # essential fraction of the tested genes
+    print(pi, round(tpr * pi / (tpr * pi + fpr * (1 - pi)), 3))   # 0.992, 0.934, 0.87
+```
+
+With this screen the precision is 0.992 on the balanced reference sets, 0.934 if 10% of tested genes are truly essential and 0.870 if 5% are. The fall follows the same arithmetic as the illustrative example in section 2.5, but this screen separates the two sets far better than the numbers used there.
+
 
 **CRISPRcleanR** ([Iorio et al. 2018](https://doi.org/10.1186/s12864-018-4989-y)) corrects gene-independent responses without external copy-number data. **CERES** ([Meyers et al. 2017](https://doi.org/10.1038/ng.3984)) models guide activity and copy number jointly to remove the copy-number effect first described by [Aguirre et al. 2016](https://doi.org/10.1158/2159-8290.CD-16-0154). **JACKS** ([Allen et al. 2019](https://doi.org/10.1101/gr.238923.118)) jointly estimates guide efficacy across screens. **drugZ** ([Colic et al. 2019](https://doi.org/10.1186/s13073-019-0665-3)) is designed for chemogenetic (drug–gene) interactions.
 
@@ -263,6 +360,39 @@ Two widely used analysis tools:
 A 2025 review compares 12 scoring tools by statistical approach, supported designs and assumptions ([Çubuk et al. 2025](https://doi.org/10.1038/s44320-025-00137-x)). Repositories: MaveDB (Section 1.2).
 
 **Practical rules.** Count each variant from several independent codons or barcodes where possible; use at least two replicates; standardise the score scale (wild type at one anchor and null-like variants such as nonsense at the other, as in Section 1.5); filter variants with low input counts; and record the filter in the methods.
+
+**Read a MaveDB score set (Python, executed).** Synonymous variants have a median score of 1.0 in this set, so values near 1 are wild-type-like and low values are loss of function (the score-set page on MaveDB defines the scale); the table also gives a standard error per variant.
+
+```python
+import pandas as pd
+urn = "urn:mavedb:00000001-a-1"                       # UBE2I DMS, Weile et al. 2017
+s = pd.read_csv(f"https://api.mavedb.org/api/v1/score-sets/{urn}/scores")   # accession, hgvs_pro, score, sd, se, ...
+syn = s["hgvs_pro"].str.endswith("=")                 # synonymous variants, e.g. p.Ala5=
+mis = s[~syn]
+print(len(s), syn.sum(), s.loc[syn, "score"].median(), round(mis["score"].median(), 3))
+print(round((mis["score"] < 0.5).mean(), 3), round((mis["score"] + 1.96 * mis["se"] < 0.5).mean(), 3))
+# 3180 159 1.0 0.368  | 0.589 of missense variants score below 0.5; 0.479 are below 0.5 even at the upper 95% bound
+```
+
+The second proportion is the one to report: it counts only variants whose loss of function is distinguishable from the 0.5 cut-off given their error.
+
+**Enrich2 and DiMSum (command line, not executed here).** Enrich2 ([Rubin et al. 2017](https://doi.org/10.1186/s13059-017-1272-5)) is on PyPI (version 2.0.2 in December 2026); its example repository holds FASTQ files, a barcode map and a JSON configuration with relative paths, so run it from inside the repository. The example's README gives an expected run time of about 5 minutes.
+
+```bash
+pip install enrich2
+git clone --depth 1 https://github.com/FowlerLab/Enrich2-Example && cd Enrich2-Example
+enrich_cmd BRCA1_example.json WLS wt          # WLS = weighted least squares across rounds; wt = wild-type normalisation
+```
+
+DiMSum ([Faure et al. 2020](https://doi.org/10.1186/s13059-020-02091-3)) is installed from bioconda (`conda create -n dimsum r-base=4.0 fastqc=0.11 r-dimsum`, as in its README). Its demo runs the variant-count to fitness stage on counts bundled with the package (documented run time under 10 minutes); for your own FASTQ files the call is:
+
+```bash
+DiMSum --runDemo T                                                     # built-in demo, no input files needed
+DiMSum --fastqFileDir FASTQ_dir --experimentDesignPath experimentDesign.txt --wildtypeSequence AGCTAGCT   # replace the toy wild-type sequence
+```
+
+Output goes to `DiMSum_Project/`. The experimental design file lists, per FASTQ pair, the sample name, replicate, selection id and file names (its header is `sample_name experiment_replicate selection_id selection_replicate technical_replicate pair1 pair2`).
+
 
 ### 3.7 Massively parallel reporter assays and STARR-seq
 

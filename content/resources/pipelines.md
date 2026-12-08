@@ -71,6 +71,15 @@ Nextflow hashes each task's inputs, script text, container and relevant paramete
 - Changing a comment inside the script block changes the hash, so the task re-runs. Changing a file's timestamp usually does not (Nextflow hashes content metadata), but copying files between filesystems can.
 - The `work/` directory grows quickly. Publish final outputs with `publishDir`, then clean `work/` with `nextflow clean -f -before <run-name>`.
 
+### 1.4 Public test datasets for workflow practice
+
+| Dataset | Accession | What it is | Size | Good for |
+|---|---|---|---|---|
+| Human paired-end test reads (nf-core test-datasets, `modules` branch) | `genomics/homo_sapiens/illumina/fastq/test_{1,2}.fastq.gz` | Small Illumina read pair used by nf-core modules and the sarek test profile | 16.0 MB and 16.7 MB (checked from the HTTP headers) | The toy workflow below; the sarek test profile |
+| Yeast RNA-seq test subset (nf-core test-datasets, `rnaseq` branch) | GEO [GSE110004](https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc=GSE110004), runs SRR6357070 to SRR6357076 | Saccharomyces cerevisiae total RNA-seq (wild type and RAP1-depleted); the test files are down-sampled copies of the runs, for example 2.2 MB for `SRR6357070_1` against 2.5 GB in the archive | A few MB per file | The nf-core/rnaseq `test` profile; samplesheet practice |
+| nf-core/test-datasets | [github.com/nf-core/test-datasets](https://github.com/nf-core/test-datasets) | Tiny inputs for every nf-core pipeline and module, organised by branch | Per file, KB to MB | nf-test fixtures; checking a new pipeline against the nf-core layout |
+| 1000 Genomes high-coverage phased panel, chromosome 22 | [FTP directory](https://ftp.1000genomes.ebi.ac.uk/vol1/ftp/data_collections/1000G_2504_high_coverage/working/20220422_3202_phased_SNV_INDEL_SV/) | Phased SNV, indel and SV calls for 3,202 samples (header checked: 3,202 sample columns) | 446 MB for chr22 | The scatter-by-chromosome exercise in [chapter 13](../learning/#14-a-worked-mini-project-for-each-stage) |
+
 ## 2. Intermediate: the systems
 
 | System | Strengths | Status (December 2026) |
@@ -180,6 +189,253 @@ Most pipelines are combinations of a small number of patterns. Naming them helps
 | Pin and snapshot | Results must be reproducible years later | Container digest, checksummed reference, nf-test snapshot |
 | Fail-fast validation | Bad input is cheaper to reject early | nf-schema samplesheet validation before any task runs |
 
+### 2.4 Try it on real data
+
+The aim is a workflow that runs end to end on a laptop in minutes: first an nf-core pipeline on its own public test profile, then a two-process toy workflow written in the strict syntax, then the same toy in Snakemake and in WDL for comparison. Assumed machine: 4 cores, 16 GB, Docker (or conda) installed, Nextflow 26.04.0, Java 17 or later. Nothing in this subsection was executed in the environment used to write it (no container runtime was available), except where stated; the Snakemake and WDL files were checked with `snakemake -n` and `miniwdl check`.
+
+**Step 1: install Nextflow and run an nf-core pipeline on its test profile.**
+
+```bash
+export NXF_VER=26.04.0                       # pin the launcher version
+curl -s https://get.nextflow.io | bash       # writes ./nextflow
+./nextflow run nf-core/rnaseq -r 3.28.0 -profile test,docker --outdir results_rnaseq
+./nextflow run nf-core/sarek  -r 3.12.0 -profile test,docker --outdir results_sarek
+```
+
+The `test` profile of each pipeline carries its own input and reference URLs, so no other parameter is needed (profile order matters: `test` first, then the container profile). Both versions list `nextflowVersion = '!>=25.10.4'` in their `nextflow.config`, so they run under 26.04. Expected: the run ends with a success message in a few minutes plus the container pulls; `results_rnaseq/multiqc/` holds a MultiQC report and `results_rnaseq/pipeline_info/` the software-versions file.
+
+A samplesheet for nf-core/rnaseq has the columns `sample,fastq_1,fastq_2,strandedness`; rows with the same `sample` are merged as technical replicates, and a single-end sample leaves `fastq_2` empty. These rows are copied from the pipeline's own test samplesheet:
+
+```text
+sample,fastq_1,fastq_2,strandedness
+WT_REP1,https://raw.githubusercontent.com/nf-core/test-datasets/rnaseq/testdata/GSE110004/SRR6357070_1.fastq.gz,https://raw.githubusercontent.com/nf-core/test-datasets/rnaseq/testdata/GSE110004/SRR6357070_2.fastq.gz,auto
+WT_REP1,https://raw.githubusercontent.com/nf-core/test-datasets/rnaseq/testdata/GSE110004/SRR6357071_1.fastq.gz,https://raw.githubusercontent.com/nf-core/test-datasets/rnaseq/testdata/GSE110004/SRR6357071_2.fastq.gz,auto
+RAP1_UNINDUCED_REP1,https://raw.githubusercontent.com/nf-core/test-datasets/rnaseq/testdata/GSE110004/SRR6357073_1.fastq.gz,,reverse
+```
+
+For a run on your own data replace the profile by `-profile docker` (or an institutional profile) and add `--input samplesheet.csv --genome <key>` or explicit `--fasta` and `--gtf`.
+
+**Step 2: the toy workflow (strict syntax).** Download the input, then create three files. The workflow trims one read pair with fastp and builds a MultiQC report, so it has a fan-out (FASTP) and a fan-in (MULTIQC) step, as in Fig. 12.1.
+
+```bash
+mkdir -p toy/tests/data && cd toy
+B=https://raw.githubusercontent.com/nf-core/test-datasets/modules/data/genomics/homo_sapiens/illumina/fastq
+curl -L -o tests/data/test_1.fastq.gz $B/test_1.fastq.gz
+curl -L -o tests/data/test_2.fastq.gz $B/test_2.fastq.gz
+```
+
+`modules.nf` (container tags checked on quay.io; conda versions are the matching Bioconda releases):
+
+```groovy
+process FASTP {
+    tag "${sample}"
+    container 'quay.io/biocontainers/fastp:0.23.4--h5f740d0_0'
+    conda 'bioconda::fastp=0.23.4'
+
+    input:
+    tuple val(sample), path(reads)
+
+    output:
+    tuple val(sample), path("${sample}_trim_{1,2}.fastq.gz"), emit: reads
+    path "${sample}.fastp.json", emit: json
+
+    script:
+    """
+    fastp -i ${reads[0]} -I ${reads[1]} \\
+          -o ${sample}_trim_1.fastq.gz -O ${sample}_trim_2.fastq.gz \\
+          --json ${sample}.fastp.json --html ${sample}.fastp.html \\
+          --thread ${task.cpus}
+    """
+}
+
+process MULTIQC {
+    container 'quay.io/biocontainers/multiqc:1.35--pyhdfd78af_2'
+    conda 'bioconda::multiqc=1.35'
+
+    input:
+    path reports
+
+    output:
+    path 'multiqc_report.html', emit: report
+
+    script:
+    """
+    multiqc .
+    """
+}
+```
+
+`main.nf` uses the `params` block, an `include`, and the workflow `publish:` section with an `output` block instead of `publishDir`:
+
+```groovy
+include { FASTP; MULTIQC } from './modules.nf'
+
+params {
+    reads: String = 'data/*_{1,2}.fastq.gz'
+}
+
+workflow {
+    main:
+    reads_ch = channel.fromFilePairs(params.reads, checkIfExists: true)
+    FASTP(reads_ch)
+    MULTIQC(FASTP.out.json.collect())
+
+    publish:
+    trimmed    = FASTP.out.reads
+    fastp_json = FASTP.out.json
+    report     = MULTIQC.out.report
+}
+
+output {
+    trimmed {
+        path 'trimmed'
+        mode 'copy'
+    }
+    fastp_json {
+        path 'fastp'
+        mode 'copy'
+    }
+    report {
+        path '.'
+        mode 'copy'
+    }
+}
+```
+
+`nextflow.config` with the two container profiles and a `test` profile that points at the downloaded files:
+
+```groovy
+manifest {
+    name            = 'toy-fastp'
+    version         = '0.1.0'
+    nextflowVersion = '!>=26.04.0'
+}
+
+outputDir = 'results'
+
+process {
+    cpus          = 2
+    memory        = 4.GB
+    maxRetries    = 2
+    errorStrategy = { task.exitStatus in ((130..145) + 104) ? 'retry' : 'finish' }
+}
+
+profiles {
+    docker {
+        docker.enabled = true
+    }
+    conda {
+        conda.enabled  = true
+        conda.channels = ['conda-forge', 'bioconda']
+    }
+    test {
+        params {
+            reads = "${projectDir}/tests/data/*_{1,2}.fastq.gz"
+        }
+    }
+}
+```
+
+Run and check:
+
+```bash
+nextflow lint .                                   # strict-syntax check, no execution
+nextflow run main.nf -profile test,docker         # or: -profile test,conda
+nextflow run main.nf -profile test,docker -resume # every task should be cached
+zcat tests/data/test_1.fastq.gz | awk 'END{print 2*NR/4}'   # expected read count
+python3 -c "import json; print(json.load(open('results/fastp/test.fastp.json'))['summary']['before_filtering']['total_reads'])"
+```
+
+Sanity checks: `results/multiqc_report.html` exists; the `before_filtering` `total_reads` in the fastp JSON equals twice the number of records in `test_1.fastq.gz` (both mates are counted), which is the number the `awk` line prints; the `-resume` run reports both tasks as cached. If `nextflow lint` or the run complains about a construct in the files above, the Nextflow 26.04 migration page is the authority: the code here follows the documented strict syntax but was not run. The `params` block with a typed declaration and the `output` block with a `mode` directive are the two constructs to check first.
+
+**Step 3: the same toy in Snakemake** (9.x; the dry run, `snakemake -n -c2`, was executed with empty placeholder inputs and plans 2 fastp jobs and 1 MultiQC job for two samples). Put the YAML files in `envs/`; they need only `channels: [conda-forge, bioconda]` and `dependencies: [fastp=0.23.4]` or `[multiqc=1.35]`.
+
+```python
+SAMPLES = glob_wildcards("data/{sample}_1.fastq.gz").sample
+
+rule all:
+    input: "results/multiqc_report.html"
+
+rule fastp:
+    input:
+        r1="data/{sample}_1.fastq.gz",
+        r2="data/{sample}_2.fastq.gz",
+    output:
+        r1="results/trimmed/{sample}_trim_1.fastq.gz",
+        r2="results/trimmed/{sample}_trim_2.fastq.gz",
+        json="results/fastp/{sample}.fastp.json",
+        html="results/fastp/{sample}.fastp.html",
+    threads: 2
+    conda: "envs/fastp.yaml"
+    container: "docker://quay.io/biocontainers/fastp:0.23.4--h5f740d0_0"
+    shell:
+        "fastp -i {input.r1} -I {input.r2} -o {output.r1} -O {output.r2} "
+        "--json {output.json} --html {output.html} --thread {threads}"
+
+rule multiqc:
+    input: expand("results/fastp/{sample}.fastp.json", sample=SAMPLES)
+    output: "results/multiqc_report.html"
+    conda: "envs/multiqc.yaml"
+    container: "docker://quay.io/biocontainers/multiqc:1.35--pyhdfd78af_2"
+    shell: "multiqc --force -o results results/fastp"
+```
+
+```bash
+mkdir -p data
+cp tests/data/test_1.fastq.gz data/test_1.fastq.gz   # Snakemake reads data/{sample}_1 and _2
+cp tests/data/test_2.fastq.gz data/test_2.fastq.gz
+snakemake -c4 --use-conda          # or: --use-apptainer, using the container: lines
+```
+
+Differences worth noticing: the Snakefile names every output file, so the DAG is known before anything runs; the Nextflow version needs no file names but cannot be drawn until the channels are populated. The `multiqc` rule here reads a directory, which Nextflow stages explicitly with `.collect()`.
+
+**Step 4: one task in WDL 1.1** for comparison (checked with `miniwdl check`; run it with `miniwdl run fastp.wdl sample=test r1=tests/data/test_1.fastq.gz r2=tests/data/test_2.fastq.gz`, not executed here). WDL declares types on every input and output and names the container in `runtime`; scheduling, caching and retries belong to the engine (Cromwell, miniwdl) rather than to the file.
+
+```text
+version 1.1
+
+task fastp {
+  input {
+    String sample
+    File   r1
+    File   r2
+    Int    threads = 2
+  }
+
+  command <<<
+    fastp -i ~{r1} -I ~{r2} \
+          -o ~{sample}_trim_1.fastq.gz -O ~{sample}_trim_2.fastq.gz \
+          --json ~{sample}.fastp.json --html ~{sample}.fastp.html \
+          --thread ~{threads}
+  >>>
+
+  output {
+    File trim_1 = "~{sample}_trim_1.fastq.gz"
+    File trim_2 = "~{sample}_trim_2.fastq.gz"
+    File json   = "~{sample}.fastp.json"
+  }
+
+  runtime {
+    docker: "quay.io/biocontainers/fastp:0.23.4--h5f740d0_0"
+    cpu: threads
+    memory: "4 GB"
+  }
+}
+
+workflow fastp_wf {
+  input {
+    String sample
+    File   r1
+    File   r2
+  }
+  call fastp { input: sample = sample, r1 = r1, r2 = r2 }
+  output {
+    File json = fastp.json
+  }
+}
+```
+
+
 ## 3. Advanced
 
 - **Testing.** nf-test snapshot tests on a small fixture, run in CI on every change; `nextflow lint` for strict syntax. A snapshot test fixes the md5 of outputs, so an unintended change in a tool version shows up as a failing test rather than as a different result six months later.
@@ -201,6 +457,50 @@ Reproducibility has four layers, and a pipeline is only as reproducible as the w
 
 **Testing in CI.** nf-test ([Forer et al. 2025](https://doi.org/10.1093/gigascience/giaf130)) runs a pipeline or module on a fixture and asserts on outputs: file existence, a snapshot of checksums, or content assertions. For genomic outputs prefer assertions on *content* (variant count within a range, a known truth variant present) over whole-file md5 where tools embed timestamps or command lines in headers. Run the suite on every pull request, and run it once on a schedule so that an upstream change in a base image shows up as a failing job rather than as a changed result.
 
+**Worked code: an nf-test snapshot test for one process.** Install nf-test 0.9.x (`conda install -c bioconda nf-test`), run `nf-test init` once in the project root, and save the following as `tests/modules.nf.test`. The first run writes a `.snap` file next to it; commit that file, and later runs compare against it. The JSON assertion checks content rather than a checksum, because fastp embeds its command line in the report. Not executed here.
+
+```groovy
+nextflow_process {
+
+    name "Test FASTP"
+    script "modules.nf"
+    process "FASTP"
+
+    test("paired-end test reads are trimmed") {
+
+        when {
+            process {
+                """
+                input[0] = tuple('test', [
+                    file("${projectDir}/tests/data/test_1.fastq.gz"),
+                    file("${projectDir}/tests/data/test_2.fastq.gz")
+                ])
+                """
+            }
+        }
+
+        then {
+            assert process.success
+            assert snapshot(process.out.reads).match()
+            assert path(process.out.json[0]).json.summary.before_filtering.total_reads > 0
+        }
+    }
+}
+```
+
+```bash
+nf-test test tests/modules.nf.test --profile docker
+```
+
+**Worked code: pin the container by digest.** The tag in `modules.nf` can be re-pushed; the digest cannot. The digest below is the manifest digest quay.io reports for the tag used in the toy workflow (queried through the quay.io API).
+
+```groovy
+process FASTP {
+    container 'quay.io/biocontainers/fastp@sha256:b635334b6bb25eba14d0b8c240a45a51234984247d79715f8cd0b7959df850c2'
+    // ... inputs, outputs and script unchanged
+}
+```
+
 **Pitfall.** A container pinned by digest and a reference pinned by checksum still give different results if a tool's output depends on thread count (some aligners and variant callers are not deterministic across `--threads`). Fix the thread count in the test profile and say so in the methods.
 
 ### 3.2 Scaling patterns: scatter-gather, Spark and cost
@@ -208,6 +508,21 @@ Reproducibility has four layers, and a pipeline is only as reproducible as the w
 > **Worked example: scatter-gather by genomic interval.** One 30× WGS sample takes 24 CPU-hours for variant calling as a single job. Split the genome into 50 intervals of similar size. Each shard does $24/50 = 0.48$ h of work plus 0.1 h of fixed overhead (container start, reading the reference index, loading known sites), so a shard takes $0.48 + 0.1 = 0.58$ h and the 50 shards together use $50 \times 0.58 = 29$ CPU-hours, an increase of $(29-24)/24 = 21\%$. Gathering the 50 partial gVCFs adds 0.2 h. If all shards run at once, wall time is $0.58 + 0.2 = 0.78$ h, a speed-up of $24/0.78 = 30.8\times$ for one sample. Now the cohort: 200 samples cost $200 \times 29 = 5{,}800$ CPU-hours. With 400 concurrent slots that is $5800/400 = 14.5$ h; the unsplit version (4,800 CPU-hours, one 24 h job per sample, all 200 running at once) takes 24 h. Scattering therefore cuts latency but costs 21% more CPU; it pays when slots are limited or one sample must finish quickly, not when you only care about throughput on an idle cluster. The overhead term sets the optimum: with 200 intervals the shard is $0.12 + 0.1 = 0.22$ h but total CPU rises to 44 h per sample, so more shards past a point only add cost.
 
 **Choosing the interval scheme.** Equal-length intervals give unequal work (centromeres and satellites are cheap, segmental duplications are costly); balance by non-N bases or by a previous run's per-interval times. Cut intervals at gaps rather than within genes, and for joint calling keep the *same* interval list for every sample.
+
+**Worked code: scatter-gather by interval in Nextflow.** `intervals.txt` holds one interval per line (50 lines for the worked example). `combine` pairs every input with every interval, so one sample yields 50 tasks; `collect` is the gather step. The process names `CALL_SHARD` and `MERGE_GVCF` are placeholders for a caller and a merger; the channel logic is the point. Not executed here.
+
+```groovy
+workflow {
+    main:
+    bam_ch       = channel.fromPath(params.bams).map { bam -> tuple(bam.baseName, bam) }
+    intervals_ch = channel.fromPath(params.intervals).splitText().map { line -> line.trim() }
+
+    shards = CALL_SHARD(bam_ch.combine(intervals_ch))   // (sample, bam, interval)
+    MERGE_GVCF(shards.groupTuple())                     // one merge per sample
+}
+```
+
+Use `groupTuple` rather than a bare `collect` when there is more than one sample: `collect` would gather the shards of all samples into one list, whereas `groupTuple` groups them by the sample key, so `CALL_SHARD` must take `tuple val(sample), path(bam), val(interval)` and emit `tuple val(sample), path(gvcf)`.
 
 **Spark, Hail and GLOW for cohort steps.** When the cohort step is serial or needs all genotypes in memory, hand it to an engine that distributes by variant rather than by sample: Hail for MatrixTable-style GWAS and QC, Spark-based tools for variant-level queries, and the GLOW toolkit for Spark-native regression. Wrap the job as one Nextflow process (as in the Advanced section above) and let it write a Parquet, Zarr or Hail table that later steps read. The practical test for switching: if your serial step takes more than the rest of the pipeline combined (the 20 h joint step in the first example), it is the place to move.
 

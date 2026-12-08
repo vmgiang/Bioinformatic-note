@@ -153,6 +153,21 @@ $$
 >
 > $e^{-0.1} = 0.9048$. The probability of an empty droplet is 0.9048; of exactly one cell, $0.1 \times 0.9048 = 0.0905$; of two or more, $1 - 0.9048 - 0.0905 = 0.0047$. Among occupied droplets, the multiplet fraction is $0.0047 / (1 - 0.9048) = 0.0047 / 0.0952 \approx 4.9\%$, close to the approximation $\lambda / 2 = 5\%$. Doubling the load ($\lambda = 0.2$) gives about 9.7%: the doublet rate grows almost linearly with the number of cells loaded (Fig. 8).
 
+**Code: equation (2) numerically.** The same calculation for a range of loads, using the Poisson distribution from scipy. Run with scipy 1.18; the output reproduces the 4.9% and 9.7% of the worked example.
+
+```python
+from scipy.stats import poisson
+
+for lam in (0.05, 0.1, 0.2, 0.4):
+    p0, p1 = poisson.pmf(0, lam), poisson.pmf(1, lam)
+    multiplet = (1 - p0 - p1) / (1 - p0)            # P(K >= 2 | K >= 1)
+    print(f"lambda={lam}: empty={p0:.3f} single={p1:.3f} multiplet={multiplet:.3f} approx={lam/2:.3f}")
+# lambda=0.1: empty=0.905 single=0.090 multiplet=0.049 approx=0.050
+# lambda=0.2: empty=0.819 single=0.164 multiplet=0.097 approx=0.100
+# lambda=0.4: empty=0.670 single=0.268 multiplet=0.187 approx=0.200
+```
+
+
 {{< figure src="images/sc-spatial/poisson-loading.png" caption="**Fig. 8 | Poisson loading of cells into droplets.** **a**, Probability that a droplet is empty, holds one cell or holds two or more cells, as a function of the mean number of cells per droplet, λ. **b**, Multiplet rate among occupied droplets from equation (2) (solid) and its approximation λ/2 (dashed); at λ = 0.1 the rate is 4.9%. Curves computed from the Poisson distribution." >}}
 
 In practice, the rule of thumb for Next GEM chemistry was about 0.8% multiplets per 1,000 cells recovered, and the vendor states that GEM-X roughly halves this ([10x Genomics: Chromium](https://www.10xgenomics.com/platforms/chromium)). A doublet of two different cell types (**heterotypic**) creates a false "hybrid cell type" and must be removed during QC (Section [7.4]({{< relref "/sc-spatial/07-fastq-to-counts.md#74-doublets" >}})); a doublet of two cells of the same type (**homotypic**) is harder to detect but also less harmful.
@@ -270,6 +285,31 @@ The wet-lab choices of this section each correspond to a simple probabilistic mo
 
 **Which to choose.** Predict first, then correct. Use the Poisson and collision models before the run to set the load and the number of cells per sublibrary. After the run, expect the data to carry three kinds of noise: ambient RNA (correct with a mixture model), doublets (use the genotype or hashtag label if the design has one, because it is the strongest evidence, and a simulated-doublet classifier if not) and sequencing duplicates (UMI collapsing). Use library complexity extrapolation to decide whether to sequence deeper or load more cells.
 
+**Code: MAD-based QC and a simulated-doublet score.** Flag cells whose total counts, detected genes or top-gene share lie more than 5 median absolute deviations (MADs) from the median, and whose mitochondrial fraction lies more than 3 MADs above it, following the scverse best-practice convention; then score doublets with scanpy's Scrublet implementation. Run on the 10x 1k PBMC matrix of Section 2.10 with scanpy 1.13 (about 1 minute on 2 cores): 188 of 1,222 cells were flagged by the MAD rules, and Scrublet with `expected_doublet_rate=0.01` labelled 12 cells as predicted doublets. The first number shows how strict a fixed-MAD rule can be on a dataset with a high median mitochondrial fraction (10.3% here); inspect the distributions before filtering.
+
+```python
+import numpy as np, scanpy as sc
+from scipy.stats import median_abs_deviation
+
+adata = sc.read_10x_h5("pbmc_1k_v3_filtered_feature_bc_matrix.h5"); adata.var_names_make_unique()
+adata.var["mt"] = adata.var_names.str.startswith("MT-")
+sc.pp.calculate_qc_metrics(adata, qc_vars=["mt"], percent_top=[20], log1p=True, inplace=True)
+
+def is_outlier(adata, metric, nmads):
+    x = adata.obs[metric]; d = median_abs_deviation(x)
+    return (x < np.median(x) - nmads * d) | (x > np.median(x) + nmads * d)
+
+adata.obs["outlier"] = (is_outlier(adata, "log1p_total_counts", 5)
+                        | is_outlier(adata, "log1p_n_genes_by_counts", 5)
+                        | is_outlier(adata, "pct_counts_in_top_20_genes", 5))
+adata.obs["mt_outlier"] = is_outlier(adata, "pct_counts_mt", 3)
+print(adata.obs["outlier"].sum(), adata.obs["mt_outlier"].sum(), (adata.obs["outlier"] | adata.obs["mt_outlier"]).sum())
+
+sc.pp.scrublet(adata, expected_doublet_rate=0.01)   # adds doublet_score and predicted_doublet to adata.obs
+print(adata.obs["predicted_doublet"].sum())
+```
+
+
 ## 2.7 Research directions and applications
 
 ### 2.7.1 Research directions
@@ -323,3 +363,55 @@ You have 40 archival FFPE tumour blocks with 5-year follow-up and want to compar
 **Answer.** Fixed-RNA (Flex) chemistry on cells or nuclei isolated from FFPE curls, because poly(A) capture fails on cross-linked, fragmented RNA. Pool samples with probe barcodes and spread responders and non-responders over every run (never let batch coincide with response, Fig. 6). Controls: (i) at least a few matched fresh or frozen samples, to check which signals transfer; (ii) the probe-set gene list, so that every analysis is restricted to genes that are actually measured. Treat the patient, not the cell, as the replicate (Section 1.2).
 
 </details>
+
+
+## 2.9 Public datasets for single-cell technology
+
+| Dataset | Accession | What it is | Size | Good for |
+|---|---|---|---|---|
+| 10x Genomics 1k PBMCs, v3 chemistry | Files `pbmc_1k_v3_*` on `cf.10xgenomics.com` | One healthy donor, 3' v3 chemistry; Cell Ranger 3.0.0 reports 1,222 cells, 54,502 mean reads per cell, median 1,919 genes and 6,628 UMIs per cell | 5.4 MB filtered matrix; 130 MB raw matrix; 5.5 GB FASTQ | Raw versus filtered matrices, ambient RNA, QC thresholds, rerunning Cell Ranger |
+| 10x Genomics 3k PBMCs | `pbmc3k_filtered_gene_bc_matrices.tar.gz`; scanpy `sc.datasets.pbmc3k()` | About 2,700 cells from a healthy donor, older v1 chemistry | 7.6 MB | Teaching; comparison with v3 depth |
+| Cell hashing (Stoeckius et al.) | GEO GSE108313 | Eight samples labelled with oligo-tagged antibody pools and run together; includes super-loaded runs | 60 MB RAW archive | Hashtag demultiplexing and multiplet identification |
+| Multiplexed lupus PBMC (Kang et al.) | GEO GSE96583 | Pools of donors separated by genotype (demuxlet), control versus stimulated | 73 MB RAW archive | Genetic demultiplexing labels; donor effects |
+| Mouse organogenesis, sci-RNA-seq3 (Cao et al.) | GEO GSE119945 | About 2 million cells from 61 embryos, combinatorial indexing | 3.7 GB count file; 101 MB cell annotation | Cost per cell and scale (Section 2.3); needs a large-memory machine for the full matrix |
+
+## 2.10 Try it on real data
+
+**Question.** What do the raw and filtered matrices of a standard 3' run look like, and how many UMIs sit outside the cells called? This covers Sections 2.3 and 2.4 on real data.
+
+**Dataset.** 10x Genomics "1k PBMCs from a Healthy Donor, v3 chemistry" (Cell Ranger 3.0.0, human GRCh38; 33,538 features in this release). Downloads: 5.4 MB filtered matrix, 130 MB raw matrix, 0.7 KB metrics file.
+
+```bash
+B=https://cf.10xgenomics.com/samples/cell-exp/3.0.0/pbmc_1k_v3
+wget $B/pbmc_1k_v3_filtered_feature_bc_matrix.h5 $B/pbmc_1k_v3_raw_feature_bc_matrix.h5 $B/pbmc_1k_v3_metrics_summary.csv
+```
+
+**Step 1: count UMIs inside and outside the called cells.** Python 3.13, scanpy 1.13; about 1 minute on 2 cores, under 4 GB (the raw matrix has 6.8 million barcode columns).
+
+```python
+import numpy as np, scanpy as sc
+
+raw = sc.read_10x_h5("pbmc_1k_v3_raw_feature_bc_matrix.h5")
+filt = sc.read_10x_h5("pbmc_1k_v3_filtered_feature_bc_matrix.h5")
+tot = np.asarray(raw.X.sum(1)).ravel()                       # UMIs per barcode
+is_cell = raw.obs_names.isin(filt.obs_names)
+print(raw.n_obs, int((tot > 0).sum()), filt.n_obs)
+print("UMI fraction in called cells:", round(tot[is_cell].sum() / tot.sum(), 3))
+print("min UMIs in a called cell:", int(tot[is_cell].min()))
+amb = np.asarray(raw.X[(~is_cell) & (tot > 0) & (tot < 100)].sum(0)).ravel()   # likely ambient barcodes
+print(list(raw.var_names[np.argsort(-amb)[:6]]))
+```
+
+**Sanity check.** Expected output: 6,794,880 barcodes in the raw matrix, 234,600 with at least one UMI, 1,222 called cells; 90.6% of UMIs in called cells (the vendor's separate metric is 94.9% of reads in cells); the smallest called cell has 503 UMIs; and the most abundant genes in low-count barcodes are `MALAT1`, `MT-CO3`, `MT-CO1`, `MT-CO2`, `MT-ATP6`, `EEF1A1`: the ambient profile, which is what SoupX and CellBender model (Section 2.6). Then compare the median of `filt.X.sum(1)` with the vendor's 6,628 UMIs per cell.
+
+**Step 2 (optional, not executed here): rerun Cell Ranger from FASTQ.** Needs the 5.5 GB FASTQ archive and the 11.4 GB GRCh38-2020-A reference; Cell Ranger runs on a Linux server; 16 cores and 64 GB (the values in the command) is a typical setting, and a run of this size should take on the order of an hour (an estimate, not measured). Expect the cell count and medians to be close to, not identical with, the 2019 release because the reference and algorithm have changed.
+
+```bash
+wget https://cf.10xgenomics.com/samples/cell-exp/3.0.0/pbmc_1k_v3/pbmc_1k_v3_fastqs.tar && tar xf pbmc_1k_v3_fastqs.tar
+wget https://cf.10xgenomics.com/supp/cell-exp/refdata-gex-GRCh38-2020-A.tar.gz && tar xzf refdata-gex-GRCh38-2020-A.tar.gz
+# not executed here
+cellranger count --id=pbmc1k --transcriptome=refdata-gex-GRCh38-2020-A \
+    --fastqs=pbmc_1k_v3_fastqs --sample=pbmc_1k_v3 --create-bam=false --localcores=16 --localmem=64
+```
+
+The sample name `pbmc_1k_v3` is the FASTQ file prefix used in the vendor's release (not checked here: confirm it with `ls pbmc_1k_v3_fastqs`).

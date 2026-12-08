@@ -81,6 +81,21 @@ The beta approximation gives a smooth, extreme p-value from a modest number of p
 
 For Asian populations, verified resources are fewer and smaller; they are listed in section 4.2.
 
+### 1.6 Public datasets to practise on
+
+Every file below was listed or opened in December 2026; the sizes are those the servers report.
+
+| Dataset | Accession or path | What it is | Size | Good for |
+|---|---|---|---|---|
+| GTEx v8 single-tissue cis-eQTL | `GTEx_Analysis_v8_eQTL.tar` | Per-tissue `*.v8.egenes.txt.gz` (one row per tested gene, with `pval_beta` and `qval`) and `*.v8.signif_variant_gene_pairs.txt.gz`, 49 tissues | 1.56 GB tar | eGene counts, comparing tissues, reading a q-value column |
+| GTEx v10 single-tissue cis-eQTL | `GTEx_Analysis_v10_eQTL.tar` | Newer GTEx release in the same bucket under `v10/` | 2.56 GB tar | Checking how eGene counts change with release |
+| eQTL Catalogue, Geuvadis LCL gene expression | `QTS000013` / `QTD000110` | 445 lymphoblastoid cell-line samples, uniformly processed gene-level eQTLs; permutation results (release 7 path) and SuSiE credible sets (release 8 path) | `QTD000110.permuted.tsv.gz` 630 KB; `QTD000110.all.tsv.gz` 4.4 GB; release 8 `QTD000110.credible_sets.parquet` 9.7 MB | Gene-level permutation p-values; fine-mapping outputs without running SuSiE |
+| Geuvadis chromosome 18 test set (tensorQTL repository) | `example/data/` in `broadinstitute/tensorqtl` | 445 samples, 19,836 genes (301 on chr18), 367,759 chr18 variants (GRCh38), 26 covariates | `.pgen` 24 MB, `.pvar` 28 MB, expression BED 28 MB | Running tensorQTL end to end on a laptop |
+| GWAS Catalog `GCST90002232` | fasting glucose, [Chen et al. 2021](https://doi.org/10.1038/s41588-021-00852-9) | GWAS meta-analysis, 200,622 European-ancestry participants, 34,064,007 variants, GRCh37 | 477 MB (`*_buildGRCh37.tsv.gz`) | Outcome side of colocalisation or MR |
+
+Paths. GTEx: `https://storage.googleapis.com/adult-gtex/bulk-qtl/v8/single-tissue-cis-qtl/` (the older `bulk-tissue-expression/v8/...` layout returned HTTP 404). eQTL Catalogue: `https://ftp.ebi.ac.uk/pub/databases/spot/eQTL/sumstats/QTS000013/QTD000110/` (release 7, tabix-indexed) and `https://ftp.ebi.ac.uk/pub/databases/spot/eQTL/r8/susie/QTS000013/QTD000110/` (release 8; the release 8 `r8/sumstats/` files are parquet and can be queried remotely, see the eQTL Catalogue data-access page). GWAS Catalog: `https://ftp.ebi.ac.uk/pub/databases/gwas/summary_statistics/GCST90002001-GCST90003000/GCST90002232/`. Raw Geuvadis RNA-seq (465 cell lines) is ArrayExpress `E-GEUV-1` ([Lappalainen et al. 2013](https://doi.org/10.1038/nature12531)). The OpenGWAS API (`api.opengwas.io`) answered its status request, but an unauthenticated study request returned no data, so the OpenGWAS-based `TwoSampleMR` route in section 3.5 is marked not executed.
+
+
 ## 2. Intermediate: the workflow
 
 ### 2.1 Pipeline
@@ -144,6 +159,87 @@ Many eGenes have more than one independent cis-eQTL. In the **forward–backward
 - **Mapping bias.** Reads carrying the alternative allele map less well and can produce false eQTLs; use WASP-style filtering or an alt-aware reference.
 - **Probe and epitope effects.** Variants inside a microarray probe, a CpG probe or a protein's binding region change the measurement without changing the biology (section 3.7).
 
+### 2.7 Try it on real data
+
+Two small exercises: reading a published eGene list (no model fitting), then running a cis-eQTL scan yourself.
+
+**A. GTEx v8 whole blood: how many eGenes?** The tar holds every tissue; extract only the two whole-blood files.
+
+```bash
+mkdir -p gtex_v8 && cd gtex_v8
+curl -O https://storage.googleapis.com/adult-gtex/bulk-qtl/v8/single-tissue-cis-qtl/GTEx_Analysis_v8_eQTL.tar   # 1.56 GB
+tar -xf GTEx_Analysis_v8_eQTL.tar \
+  GTEx_Analysis_v8_eQTL/Whole_Blood.v8.egenes.txt.gz \
+  GTEx_Analysis_v8_eQTL/Whole_Blood.v8.signif_variant_gene_pairs.txt.gz
+python3 -c "
+import pandas as pd
+eg = pd.read_csv('GTEx_Analysis_v8_eQTL/Whole_Blood.v8.egenes.txt.gz', sep='\t')
+print(len(eg), (eg['qval'] < 0.05).sum())"
+```
+
+Sanity check: the file has 20,315 tested genes and 12,360 with `qval` below 0.05 (checked December 2026). The download takes minutes on a normal connection; the rest is seconds.
+
+**B. Geuvadis chromosome 18 with tensorQTL.** Dataset: the Geuvadis lymphoblastoid cell-line RNA-seq from 445 individuals with matching genotypes, as repackaged in the tensorQTL repository (the repository states that these files are for testing only, with no QC applied). Raw reads are ArrayExpress `E-GEUV-1`. Download:
+
+```bash
+B=https://raw.githubusercontent.com/broadinstitute/tensorqtl/master/example/data
+P=GEUVADIS.445_samples.GRCh38.20170504.maf01.filtered.nodup.chr18
+mkdir -p geuv && cd geuv
+for f in $P.pgen $P.pvar $P.psam GEUVADIS.445_samples.expression.bed.gz GEUVADIS.445_samples.covariates.txt; do
+  curl -sLO $B/$f; done                       # about 80 MB in total
+```
+
+Environment tested here: Python 3.13, `tensorqtl` 1.0.10, torch 2.15 (CPU build), pandas 2.3.3, numpy 2.2.6, on 2 shared CPU cores and 7 GB of memory, no GPU. Two installation traps were met: `tensorqtl` imports `pandas_plink` at start-up without installing it, and with pandas 3.x its BED reader failed the "positions must be sorted" assertion, so pin pandas below 3.
+
+```bash
+python3 -m venv qtl && source qtl/bin/activate
+pip install torch --index-url https://download.pytorch.org/whl/cpu
+pip install tensorqtl pandas-plink "pandas<3" "numpy<2.3"
+```
+
+Cis mapping with permutations on 30 chr18 genes (all 301 genes work the same way; the subset keeps the run short):
+
+```python
+import numpy as np, pandas as pd, tensorqtl
+from tensorqtl import pgen, cis
+
+P = "GEUVADIS.445_samples.GRCh38.20170504.maf01.filtered.nodup.chr18"
+ph, pos = tensorqtl.read_phenotype_bed("GEUVADIS.445_samples.expression.bed.gz")
+cov = pd.read_csv("GEUVADIS.445_samples.covariates.txt", sep="\t", index_col=0).T   # samples x covariates
+pgr = pgen.PgenReader(P)
+gt, var = pgr.load_genotypes(), pgr.variant_df
+
+ids = pos.index[pos["chr"] == "chr18"][:30]            # drop [:30] for all 301 genes
+cis_df = cis.map_cis(gt, var, ph.loc[ids], pos.loc[ids],
+                     covariates_df=cov, nperm=1000, seed=123456)
+
+# Storey q-values (section 2.3), lambda = 0.85; only meaningful when all genes are tested
+p = cis_df["pval_beta"].to_numpy(); m = len(p)
+pi0 = min(1.0, (p > 0.85).sum() / (m * 0.15))
+o = np.argsort(p); q = np.empty(m)
+q[o] = np.minimum(1.0, np.minimum.accumulate((pi0 * m * p[o] / np.arange(1, m + 1))[::-1])[::-1])
+cis_df["qval"] = q
+print(cis_df.sort_values("pval_nominal").head(3)[["variant_id", "slope", "pval_nominal", "pval_perm", "pval_beta", "qval"]])
+```
+
+Run time and memory: the permutation step took 1.8 min for 30 genes at `nperm=1000` (127 s including loading the genotype matrix); all 301 genes would take about 20 min on the same machine (extrapolated, not run), and the default `nperm=10000` roughly ten times longer on CPU. Peak memory was not measured; the run fitted in 7 GB. On a GPU the scan is far faster. tensorQTL's own `post.calculate_qvalues` needs R, the `qvalue` package and `rpy2`, which is why the snippet above computes the same quantity directly.
+
+Sanity checks: `cis_df` has 30 rows and 16 columns; the strongest signal is `ENSG00000263006.6` with `chr18_112535_G_A_b38` (slope 0.73, nominal p = 4e-44); its permutation p-value is 0.000999, which is the floor $1/(1000+1)$ for 1,000 permutations (section 1.4), and the beta-approximated p-value (2e-37) is what resolves it further. In this subset 20 of 30 genes have a beta-approximated p-value below 0.05.
+
+**C. Covariates: principal components instead of PEER.** The test set ships 26 covariates (5 genotype PCs, 20 inferred expression factors, sex). To build your own expression PCs from the same matrix:
+
+```python
+import numpy as np, pandas as pd
+bed = pd.read_csv("GEUVADIS.445_samples.expression.bed.gz", sep="\t", index_col=3)
+expr = bed.drop(columns=["#chr", "start", "end"])                    # genes x samples
+Z = expr.sub(expr.mean(axis=1), axis=0).div(expr.std(axis=1), axis=0)
+u, s, vt = np.linalg.svd(Z.values, full_matrices=False)
+print((s**2 / (s**2).sum())[:5].round(3), ((s**2) / (s**2).sum())[:10].sum().round(3))
+pcs = pd.DataFrame(vt[:10].T, index=expr.columns, columns=[f"expPC{i+1}" for i in range(10)])
+```
+
+Sanity check: the first five PCs explain 11.5, 8.8, 7.6, 4.8 and 4.4% of the variance and the first ten explain 50.5%; `expPC1` correlates at $|r| = 0.9998$ with the shipped `InferredCov1`, so the shipped factors are essentially expression PCs. Append the first few `pcs` columns to `cov` and re-run section B; stop adding when the eGene count stops rising (section 2.1). PEER itself is distributed as a C++/R package and was not run here.
+
 ## 3. Advanced
 
 ### 3.1 Fine-mapping a QTL with SuSiE
@@ -168,6 +264,35 @@ A single-effect model is wrong whenever a gene has two independent signals. **Su
 - A **credible set** is reported only if its **purity** (the minimum absolute correlation among its variants) is high enough, conventionally at least 0.5; low purity indicates a set of unrelated variants and should be ignored.
 - A set with one variant at PIP above 0.9 is a precise result; a set of 50 variants in tight LD cannot be resolved with these data, however significant the locus.
 - Run the SuSiE-RSS consistency check between z-scores and the LD matrix before trusting sets; an inconsistent LD panel (wrong ancestry, wrong build, different imputation) produces confident but wrong sets ([GWAS chapter](../genetic-variation/#32-fine-mapping)).
+
+**Run it (R, `susieR` 0.12.35, executed).** The package ships `N3finemapping`, a simulated locus of 574 individuals and 1,001 variants with three causal variants (403, 653, 773). The summary-statistic route is the one used for published QTL and GWAS data:
+
+```r
+library(susieR)
+data(N3finemapping)
+X <- N3finemapping$X; Y <- N3finemapping$Y
+ss  <- univariate_regression(X, Y[, 1])          # per-variant beta and s.e.
+z   <- ss$betahat / ss$sebetahat
+R   <- cor(X)                                    # LD matrix; here from the same sample
+fit <- susie_rss(z, R, n = nrow(X), L = 10)
+summary(fit)$cs                                  # credible sets with purity (cs_min_r2)
+susie_get_cs(fit, Xcorr = R)$purity
+cons <- kriging_rss(z, R, n = nrow(X))           # z-score versus LD consistency check
+```
+
+Result: three credible sets, {653} (one variant, the causal one), {773, 777} (contains causal 773) and a 30-variant set containing causal 403 (minimum pairwise $r^2$ 0.69); the sets recover all three causal variants and the 30-variant set shows what weak resolution looks like. `kriging_rss` returns a plot and the conditional distribution of each z-score given the others; large outliers there are the usual sign of an LD panel that does not match the data. About 40 s including start-up on a shared 2-core machine.
+
+For a real QTL, the eQTL Catalogue release 8 already provides SuSiE output. Download `https://ftp.ebi.ac.uk/pub/databases/spot/eQTL/r8/susie/QTS000013/QTD000110/QTD000110.credible_sets.parquet` (9.7 MB) and read it (executed):
+
+```python
+import pandas as pd
+cs = pd.read_parquet("QTD000110.credible_sets.parquet")      # 206,092 rows: one per variant per credible set
+sets = cs.drop_duplicates(["molecular_trait_id", "cs_id"])
+print(len(sets), sets["molecular_trait_id"].nunique(), (sets["cs_size"] == 1).sum(), sets["cs_size"].median())
+# 10,510 credible sets in 7,013 genes; 2,378 sets hold a single variant; median set size 5
+```
+
+Columns include `variant`, `rsid`, `pip`, `cs_id`, `cs_size` and `cs_min_r2`.
 
 For eQTL data specifically, [Zhang et al. 2024](https://doi.org/10.1371/journal.pgen.1010929) integrate expression QTLs with SuSiE-based fine-mapping, and a *preprint* (fSuSiE) extends SuSiE to fine-map QTLs from genome-scale molecular profiles ([Denault et al. 2025](https://doi.org/10.1101/2025.08.17.670732), *preprint*). The eQTL Catalogue 2023 release provides 1.7 million fine-mapped associations.
 
@@ -218,6 +343,27 @@ Fig. 16.1 shows the two scenarios and the prior sensitivity side by side.
 
 **Conditions and limits.** coloc assumes at most one causal variant per trait per region and that the two datasets are independent samples. Where there are several signals, either condition on the others (conditional and masking approaches) or use **coloc-SuSiE** ([Wallace 2021](https://doi.org/10.1371/journal.pgen.1009440)), which fits SuSiE to each trait, then colocalises every pair of credible sets; this lets two of five signals colocalise while the other three do not. A high PP.H3 means "different causal variants", not "no effect". A low PP.H4 with high PP.H1 can simply mean the QTL data were underpowered or measured in the wrong cell type. Variant-specific priors ([Pullin et al. 2025](https://doi.org/10.1371/journal.pgen.1011697)) and design choices are being examined: a large evaluation of eQTL–GWAS colocalisation found that a "colocalisation gap" persists (roughly 50% of GWAS peaks in Open Targets and 34% in immune-mediated disease GWAS colocalised) and that more than half of colocalisations occurred in only one cell type ([Reales et al. 2026](https://doi.org/10.1371/journal.pgen.1012141)), which argues for cell-type-resolved QTL data.
 
+**Run it (R, `coloc` 5.2.3, executed).** The package ships `coloc_test_data` (four simulated 500-SNP datasets with LD matrices). Single-variant `coloc.abf` on D1 and D2, then SuSiE-based colocalisation on D3 and D4 (two signals per trait):
+
+```r
+library(coloc)
+data(coloc_test_data); attach(coloc_test_data)
+res <- coloc.abf(dataset1 = D1, dataset2 = D2, p1 = 1e-4, p2 = 1e-4, p12 = 1e-5)
+round(res$summary, 4)            # PP.H4.abf = 0.999: one shared causal variant
+S3 <- runsusie(D3); S4 <- runsusie(D4)
+coloc.susie(S3, S4)$summary      # one row per pair of credible sets
+```
+
+Output: PP.H4 = 0.999 for D1 versus D2. For D3 versus D4 the pair (s105, s105) has PP.H4 = 0.999 and the pair (s89, s105) has PP.H3 = 0.963, so one of the signals is shared and the other is not.
+
+For real data each dataset is a list of per-variant `beta`, `varbeta` (the squared standard error), `snp`, `type` (`"quant"` or `"cc"`), `N` and `MAF`; the helper `check_dataset()` flags missing fields. The GWAS side can be cut out of the Catalog file with `awk`; below is a 400 kb window around *GCK* in fasting glucose (executed: 4,466 variants, lead variant 7:44,255,643 on GRCh37, $p = 2.7 \times 10^{-174}$). The eQTL Catalogue is on GRCh38 and this file has no rsIDs, so lift one side over and match on position and alleles before calling `coloc.abf`; that step was not run here.
+
+```bash
+curl -sL https://ftp.ebi.ac.uk/pub/databases/gwas/summary_statistics/GCST90002001-GCST90003000/GCST90002232/GCST90002232_buildGRCh37.tsv.gz \
+  | zcat | awk -F'\t' 'NR==1 || ($1==7 && $2>=44000000 && $2<=44400000)' > glucose_gck.tsv    # about 2 min
+```
+
+
 ### 3.3 SMR and HEIDI
 
 **Summary-data-based Mendelian randomisation** (SMR; [Zhu et al. 2016](https://doi.org/10.1038/ng.3538)) tests whether the effect of a top cis-eQTL on a trait is consistent with being mediated by the gene's expression. It uses the QTL effect of the top cis variant $z$ on expression $x$ ($b_{zx}$) and on the trait $y$ ($b_{zy}$): the SMR effect is the ratio $b_{xy} = b_{zy}/b_{zx}$, and the test statistic combines the two z-scores:
@@ -229,6 +375,18 @@ $$
 > **Worked example: SMR statistic.** The top cis-eQTL has $z_{zx} = 6.0$ for expression and $z_{zy} = 4.5$ for the trait. Then $T_{\mathrm{SMR}} = (36 \times 20.25)/(36 + 20.25) = 729/56.25 = 12.96$, $P = 3.2 \times 10^{-4}$. If the eQTL slope is 0.5 SD per allele and the trait slope is 0.10 (log-odds), the ratio is $b_{xy} = 0.10/0.50 = 0.20$ log-odds per SD of expression. This is only a significant association between a gene's expression and the trait through one SNP; it does not yet separate causality from LD.
 
 **HEIDI** (heterogeneity in dependent instruments) addresses that separation. If the same causal variant drives both traits, then every SNP in the region (weighted by its LD with the top SNP) should give the same ratio $b_{xy}$. HEIDI tests whether the ratios from other SNPs differ from the top SNP's; a small HEIDI p-value (below about 0.05) means the ratios disagree, which suggests two distinct variants in LD (a "linkage" model rather than causality or pleiotropy). Pass criterion: significant $P_{\mathrm{SMR}}$ and non-significant $P_{\mathrm{HEIDI}}$. SMR is a form of colocalisation with strong single-signal assumptions; it is fast and works from public summary data, but it needs an LD reference that matches the data, and it cannot distinguish pleiotropy (one variant, two genes) from causality (variant → gene → trait).
+
+**Run it (SMR, command line, not executed here).** SMR reads PLINK genotypes for LD (`--bfile`), a GWAS file in the `.ma` format (tab-separated header `SNP A1 A2 freq b se p n`) and the eQTL data in SMR's own binary BESD format, which is a set of three files with a common prefix: `.besd` (effects), `.esi` (variant annotation) and `.epi` (gene or probe annotation). Pre-built BESD files for blood and GTEx tissues are used in published SMR analyses and are distributed by the SMR authors (their download page could not be opened while this page was prepared, so check the SMR site for current links); flat-file conversion is done with `--make-besd` (see the SMR manual for the input layouts).
+
+```bash
+# not executed here: needs the SMR binary and a BESD prefix (Whole_Blood.besd/.esi/.epi)
+smr --beqtl-summary Whole_Blood --query 5.0e-8 --snp rs123                  # look inside a BESD file
+smr --bfile ref_EUR --gwas-summary mygwas.ma --beqtl-summary Whole_Blood \
+    --out smr_wb --thread-num 8                                            # SMR and HEIDI for every probe
+```
+
+The output table (`smr_wb.smr`) reports the SMR p-value and the HEIDI p-value per gene; apply the pass rule from the text (significant SMR after multiple-testing correction, HEIDI p above 0.05). Use an LD reference of the same ancestry as the GWAS.
+
 
 ### 3.4 TWAS: PrediXcan and FUSION
 
@@ -293,6 +451,32 @@ Fig. 16.2 plots the four variants with the three slopes.
 {{< figure src="images/guide/g16_mr.png" caption="**Fig. 16.2 | Four-variant Mendelian randomisation.** Illustrative data from the worked example. **a**, Variant–outcome against variant–exposure effects (bars, ±1 s.e.) with three slope estimates: inverse-variance weighted (IVW, through the origin, 0.316), MR-Egger (free intercept −0.006, slope 0.348) and weighted median (0.337). **b**, Wald ratio of each variant with its 95% interval (first-order s.e.), and the fixed-effect IVW estimate (0.316, 95% interval 0.21–0.42). Values computed from the example." >}}
 
 **Other design points.** Report with STROBE-MR ([Skrivankova et al. 2021](https://doi.org/10.1136/bmj.n2233)); use cis-only instruments for a protein or expression exposure, which is the drug-target MR design ([Schmidt et al. 2020](https://doi.org/10.1038/s41467-020-16969-0)); use multivariable MR to separate correlated exposures; and pair MR with colocalisation, since a cis-MR result is only as good as its claim that the instrument is not in LD with a different causal variant. A review of MR assumptions, estimators and extensions is given by [Sanderson et al. 2022](https://doi.org/10.1038/s43586-021-00092-5).
+
+**Run it (R, not executed here).** `MendelianRandomization` ships the LDL-cholesterol and coronary-disease summary data used in its own vignette (`ldlc`, `ldlcse`, `chdlodds`, `chdloddsse`), so the three estimators above can be reproduced without any download. Its dependency chain (`iterpc` and `arrangements`) did not build in the environment used for this page (December 2026), so the code is shown without output:
+
+```r
+library(MendelianRandomization)
+obj <- mr_input(bx = ldlc, bxse = ldlcse, by = chdlodds, byse = chdloddsse)
+mr_ivw(obj)                                # inverse-variance weighted
+mr_egger(obj)                              # intercept = directional pleiotropy
+mr_median(obj, weighting = "weighted")     # weighted median
+```
+
+With your own files, `TwoSampleMR` reads local summary statistics, harmonises alleles and runs the same estimators plus the Steiger direction test. The OpenGWAS route (`extract_instruments`, `extract_outcome_data`) needs an OpenGWAS API token and was not reachable without one in this environment:
+
+```r
+library(TwoSampleMR)
+exp <- read_exposure_data("exposure.tsv", sep = "\t", snp_col = "SNP", beta_col = "beta", se_col = "se",
+                          effect_allele_col = "A1", other_allele_col = "A2", eaf_col = "freq", pval_col = "p")
+out <- read_outcome_data("outcome.tsv", sep = "\t", snp_col = "SNP", beta_col = "beta", se_col = "se",
+                         effect_allele_col = "A1", other_allele_col = "A2", eaf_col = "freq", pval_col = "p")
+dat <- harmonise_data(exp, out)
+mr(dat, method_list = c("mr_ivw", "mr_egger_regression", "mr_weighted_median"))
+mr_heterogeneity(dat); mr_pleiotropy_test(dat); directionality_test(dat)   # Q, Egger intercept, Steiger
+```
+
+Restrict the exposure file to independent, genome-wide significant variants (clumped at $r^2 \lt 0.001$) before calling `harmonise_data`.
+
 
 ### 3.6 Analysis models
 

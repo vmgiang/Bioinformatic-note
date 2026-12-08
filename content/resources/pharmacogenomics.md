@@ -129,6 +129,19 @@ $$\mathrm{NNG} = \frac{\mathrm{NNT}}{\text{fraction of tested people with an act
 >
 > *Carbamazepine screening (illustrative).* In 3,750 Kinh Vietnamese cord blood units HLA-B\*15:02 had an allele frequency of 15.1% ([Que et al. 2022](https://doi.org/10.3389/fimmu.2022.875283)). Under Hardy–Weinberg proportions the carrier frequency is $1 - (1 - 0.151)^2 = 0.279$, so about 28% of Kinh patients would be told to avoid carbamazepine. If the SJS/TEN risk among carriers who take the drug were 1% (an invented round number, not a measured one), switching all carriers would prevent 1 case per 100 switched, giving NNT = 100 and NNG = $100/0.279 = 358$. Halving the risk doubles the NNG to 716. The retrospective southern Vietnamese study of 37 patients reported an odds ratio of 12.5 for SJS (p = 0.017) and NNT and NNG of two and nine ([Nguyen et al. 2023a](https://doi.org/10.3389/fphar.2023.1217516)), but those numbers come from a small case–control sample and should not be read as a population screening yield.
 
+### 1.8 Public datasets for practice
+
+All are open downloads (sizes checked December 2026).
+
+| Dataset | Accession | What it is | Size | Good for |
+|---|---|---|---|---|
+| PharmVar gene download (*CYP2D6*) | `https://www.pharmvar.org/get-download-file?name=CYP2D6&refSeq=ALL&fileType=zip&version=current` (version 6.2.29 in December 2026) | Haplotype FASTA plus one VCF per core allele and suballele on GRCh37, GRCh38, RefSeqGene and M33388 coordinates | 13.6 MB | Reading star-allele definitions as variants (section 2.5) |
+| CPIC allele definition tables | `https://files.cpicpgx.org/data/report/current/allele_definition/CYP2C19_allele_definition_table.xlsx` (one file per gene) | Variants that define each star allele, with legacy names and rsIDs | 11 kB for *CYP2C19* | Building or checking a caller's allele table |
+| CPIC API | `https://api.cpicpgx.org/v1/` (tables `gene`, `drug`, `diplotype`, `recommendation`) | Diplotype-to-phenotype and drug recommendations as JSON; no key needed | 132 gene records | Turning a diplotype into guideline text (section 2.5) |
+| 1000 Genomes 30x phased panel (NYGC) | `ftp.1000genomes.ebi.ac.uk/vol1/ftp/data_collections/1000G_2504_high_coverage/working/20220422_3202_phased_SNV_INDEL_SV/` | Phased SNV, indel and SV genotypes for 3,202 people, one file per chromosome (GRCh38); includes 122 Kinh (KHV) samples | 446 MB for chr22 | Running a star-allele caller on a real VCF |
+| 1000 Genomes 30x CRAMs | `ftp.sra.ebi.ac.uk/vol1/run/ERR324/ERR3242062/HG01595.final.cram` (ENA run ERR3242062, sample HG01595, KHV) | Whole-genome alignments for one Kinh individual | 16.5 GB | *CYP2D6* callers that need aligned reads (section 3.2) |
+| Ensembl REST, `variation` endpoint with `pops=1` | `https://rest.ensembl.org/variation/human/{rsID}` | Allele frequencies in 1000 Genomes Phase 3 populations, including KHV, EAS, EUR and AFR | none | Population frequency tables (section 3.6) |
+
 ## 2. Intermediate: the workflow
 
 ### 2.1 Choosing a genotyping technology
@@ -169,6 +182,98 @@ Few universal numerical cut-offs exist in PGx; many come from tool defaults. The
 - **Ancestry.** Guideline allele tables were built mainly on European data; alleles specific to other populations may be missing or have unassigned function.
 - **Decision rule.** If the question is one drug in one cohort, use a targeted assay for the guideline variants. If you already have WGS or want future-proofing, call all pharmacogenes from sequence and spend the extra effort on *CYP2D6*, *HLA* and the other structurally complex genes. For reporting, follow the guideline; for discovery, keep the raw haplotypes.
 
+### 2.5 Try it on real data
+
+**Goal.** Take one Kinh Vietnamese genome from the 1000 Genomes 30x panel (HG01595, population KHV; ENA run ERR3242062), cut out seven pharmacogenes, call star alleles with PharmCAT, turn the diplotype into a CPIC phenotype and drug recommendation, and read the allele definitions from PharmVar.
+
+**Data and machine.** The 30x phased panel of 3,202 people (section 1.8), read remotely: only the gene regions are transferred, about 1.4 MB for this sample. Python 3.10 or later with `pysam` 0.22 or later, `requests`; Docker for PharmCAT. A laptop is enough; step 1 took about 50 s on a stable connection, mostly network latency, with negligible memory.
+
+**Step 1: extract the seven genes for one sample.** Gene spans are Ensembl GRCh38 coordinates with 2 kb flanks (*CYP2C19*, *CYP2C9*, *SLCO1B1*, *TPMT*, *NUDT15*, *VKORC1*, *CYP2D6*; *DPYD* is left out to keep the download small). Save as `slice.py` and run `python3 -I slice.py HG01595 HG01595.pgx.vcf.gz`.
+
+```python
+import sys
+import pysam
+
+SAMPLE, OUT = sys.argv[1], sys.argv[2]
+URL = ("https://ftp.1000genomes.ebi.ac.uk/vol1/ftp/data_collections/1000G_2504_high_coverage/"
+       "working/20220422_3202_phased_SNV_INDEL_SV/"
+       "1kGP_high_coverage_Illumina.{c}.filtered.SNV_INDEL_SV_phased_panel.vcf.gz")
+GENES = {"TPMT": ("chr6", 18128311, 18155348), "CYP2C19": ("chr10", 94762536, 94922264),
+         "CYP2C9": ("chr10", 94938544, 94990149), "SLCO1B1": ("chr12", 21127862, 21298065),
+         "NUDT15": ("chr13", 48037514, 48054196), "VKORC1": ("chr16", 31090000, 31110000),
+         "CYP2D6": ("chr22", 42120962, 42131727)}      # contig order keeps the output sorted
+
+out = None
+for gene, (chrom, start, end) in GENES.items():
+    vcf = pysam.VariantFile(URL.format(c=chrom))        # remote bgzip + tbi: only the region is read
+    vcf.subset_samples([SAMPLE])
+    out = out or pysam.VariantFile(OUT, "wz", header=vcf.header)
+    n = 0
+    for rec in vcf.fetch(chrom, start - 2000, end + 2000):
+        out.write(rec)
+        n += 1
+    print(gene, chrom, n, "records")
+out.close()
+pysam.tabix_index(OUT, preset="vcf", force=True)
+```
+
+**Step 2: sanity check the genotypes.** The panel is phased, so genotypes print as allele pairs; `(1, 1)` is homozygous alternative.
+
+```python
+import pysam
+CHECK = {("chr10", 94781859): "rs4244285 CYP2C19*2", ("chr16", 31096368): "rs9923231 VKORC1",
+         ("chr12", 21178615): "rs4149056 SLCO1B1", ("chr13", 48045719): "rs116855232 NUDT15"}
+for rec in pysam.VariantFile("HG01595.pgx.vcf.gz"):
+    if (rec.chrom, rec.pos) in CHECK:
+        print(CHECK[(rec.chrom, rec.pos)], rec.ref, rec.alts, rec.samples["HG01595"]["GT"])
+```
+
+Expected output, as run in December 2026: 765, 5,434, 1,599, 4,785, 492, 577 and 572 records for *TPMT*, *CYP2C19*, *CYP2C9*, *SLCO1B1*, *NUDT15*, *VKORC1* and *CYP2D6*; then rs4244285 `G ('A',) (1, 1)` (two copies of *CYP2C19*\*2), rs9923231 `C ('T',) (1, 0)` (one copy of the *VKORC1* −1639A allele), and reference genotypes at rs4149056 and rs116855232. If the record counts differ, the panel files have been replaced.
+
+**Step 3: call star alleles with PharmCAT.** The panel lists only sites that vary in the cohort, so positions absent from the file are assumed reference; PharmCAT flags that option as dangerous because on a clinical VCF it would silently turn untested positions into \*1. It is acceptable here for a demonstration and not for patient data (use a gVCF or a VCF that records all PharmCAT positions).
+
+```bash
+# not executed here (no Docker daemon in the build environment); command and flags from the PharmCAT documentation
+docker run --rm -v "$PWD":/pharmcat/data pgkb/pharmcat \
+    pharmcat_pipeline /pharmcat/data/HG01595.pgx.vcf.gz \
+    --absent-to-ref -o /pharmcat/data/results -reporterJson
+```
+
+Expected, not observed: the pipeline writes `.preprocessed`, `.match`, `.phenotype` and `.report` files for the sample; *CYP2C19* should be called \*2/\*2 (poor metaboliser) because rs4244285 is homozygous and no other *CYP2C19* allele-defining variant is expected to differ, while *CYP2D6* copy number cannot be read from a VCF, so an outside call from a copy-number-aware caller is needed before it is reportable (section 3.1). Record the PharmCAT and PharmVar versions printed in the report.
+
+**Step 4: from diplotype to guideline text with the CPIC API.** Save as `cpic.py`.
+
+```python
+import requests
+API = "https://api.cpicpgx.org/v1"
+get = lambda path, **p: requests.get(f"{API}/{path}", params=p, timeout=60).json()
+
+print(get("diplotype", genesymbol="eq.CYP2C19", diplotype="eq.*2/*2", select="genesymbol,diplotype,generesult")[0])
+drug = get("drug", name="eq.clopidogrel", select="drugid,name")[0]
+for r in get("recommendation", drugid=f"eq.{drug['drugid']}",
+             lookupkey='cs.{"CYP2C19":"Poor Metabolizer"}', select="drugrecommendation,classification,population"):
+    print(r["population"], "|", r["classification"], "|", r["drugrecommendation"][:110])
+```
+
+Observed output: `{'genesymbol': 'CYP2C19', 'diplotype': '*2/*2', 'generesult': 'Poor Metabolizer'}`, then recommendations in three clinical settings (for example, for ACS/PCI cardiovascular indications, strength Strong: "Avoid clopidogrel if possible. Use prasugrel or ticagrelor at standard dose if no contraindication."). The CPIC tables are updated; check the printed text against the guideline version you cite.
+
+**Step 5: read PharmVar definitions as variants.** Save as `pharmvar.py`.
+
+```python
+import io, urllib.request, zipfile
+URL = "https://www.pharmvar.org/get-download-file?name=CYP2D6&refSeq=ALL&fileType=zip&version=current"
+z = zipfile.ZipFile(io.BytesIO(urllib.request.urlopen(URL, timeout=120).read()))
+root = z.namelist()[0].split("/")[0]                      # folder name carries the PharmVar version
+heads = [l[1:].split()[0] for l in z.read(f"{root}/CYP2D6.haplotypes.fasta").decode().splitlines() if l.startswith(">")]
+print(root, "|", len(heads), "named haplotypes |", len({h.split('*')[1].split('.')[0] for h in heads}),
+      "distinct core numbers |", sum("." in h for h in heads), "with a suballele suffix")
+for line in z.read(f"{root}/GRCh38/CYP2D6_4.001.vcf").decode().splitlines():
+    if not line.startswith("#"):
+        print(*line.split("\t")[:5], line.split("\t")[7])
+```
+
+Observed output (December 2026): `CYP2D6-6.2.29 | 568 named haplotypes | 172 distinct core numbers | 396 with a suballele suffix`, then the 16 GRCh38 variants that define *CYP2D6*\*4.001, among them rs3892097 (`C>T`, annotated `splice_defect`) at chr22:42128945. The numbers move with each PharmVar release, which is why the folder name (the PharmVar version) belongs in every report.
+
 ## 3. Advanced
 
 ### 3.1 CYP2D6: deletions, duplications and hybrids with CYP2D7
@@ -188,6 +293,21 @@ Short-read callers estimate **total copy number** from read depth against a cont
 > | 10 | 0.0% | 0.01% |
 >
 > One site is not enough; callers therefore pool many sites and also use total depth. With 5× per copy (20 and 15 reads) the single-site error is 25% and 20%, which is why very low depth fails. Real data add mapping bias and correlated errors, so treat the table as a lower bound on the error.
+
+The binomial table above can be reproduced in a few lines. A site is called "deletion" when the *CYP2D6*-type fraction falls below the midpoint 5/12 of 1/2 and 1/3; the two error rates are the binomial tail probabilities for 60 informative reads per site in a normal sample and 45 in a deletion sample:
+
+```python
+from scipy.stats import binom
+
+threshold = 5 / 12                        # midpoint of 1/2 (two CYP2D6 copies) and 1/3 (one deleted)
+for sites in (1, 5, 10):
+    n_norm, n_del = 60 * sites, 45 * sites
+    normal_as_deletion = binom.cdf(int(threshold * n_norm - 1e-9), n_norm, 1 / 2)
+    deletion_as_normal = binom.sf(int(threshold * n_del - 1e-9), n_del, 1 / 3)
+    print(sites, f"{100 * normal_as_deletion:.2f}%", f"{100 * deletion_as_normal:.2f}%")
+```
+
+Run here, it gives 7.75% and 13.48% for one site, 0.16% and 0.50% for five, and 0.00% and 0.01% for ten, matching the table (the table rounds 0.16% to 0.2%). Replacing the read counts by 20 and 15 (about 5× per copy) gives 25.2% and 20.3% for a single site, the figures quoted in the text after the table.
 
 ### 3.2 Star-allele callers and benchmark findings
 
@@ -209,6 +329,25 @@ The rankings differ between papers, and this is itself a finding:
 - The SG10K_Health analysis used a consensus of Cyrius, Aldy and StellarPGx on 1,850 genomes and found 46% of the cohort with actionable *CYP2D6* variants and 14 candidate novel star alleles ([Maulana et al. 2024](https://doi.org/10.1038/s41598-024-67691-6)).
 
 Lessons: (i) a caller's score depends on the version of the allele table, the truth set and the sample mix; (ii) a gene-specific caller beats a general one for *CYP2D6*, but must be kept current; (iii) when two good tools disagree, the disagreement is information, so use a consensus and send the discordant cases for review.
+
+Callers that need aligned reads are run on a CRAM, and callers that need only a VCF on the slice from section 2.5. The commands below follow the Cyrius README and the PyPGx command-line documentation; they were not executed here (the CRAM is 16.5 GB, and Cyrius and PyPGx were not run in the build environment), so check the flags against the version you install.
+
+```bash
+# not executed here
+BASE=https://ftp.sra.ebi.ac.uk/vol1/run/ERR324/ERR3242062
+wget $BASE/HG01595.final.cram $BASE/HG01595.final.cram.crai          # 16.5 GB CRAM + index
+wget https://ftp.1000genomes.ebi.ac.uk/vol1/ftp/technical/reference/GRCh38_reference_genome/GRCh38_full_analysis_set_plus_decoy_hla.fa
+echo "$PWD/HG01595.final.cram" > manifest.txt
+
+# Cyrius: CYP2D6 from whole-genome alignments (the README suggests --reference for CRAM)
+python3 star_caller.py --manifest manifest.txt --genome 38 --prefix HG01595 \
+    --outDir cyrius_out --threads 4 --reference GRCh38_full_analysis_set_plus_decoy_hla.fa
+
+# PyPGx: a gene without structural variation, from the VCF of section 2.5
+pypgx run-ngs-pipeline CYP2C19 CYP2C19-pipeline --variants HG01595.pgx.vcf.gz --assembly GRCh38
+```
+
+Cyrius writes a `.tsv` with the sample, genotype and filter, and a `.json` with the total copy number, median depth and the raw star allele. Compare its *CYP2D6* diplotype with any second caller before reporting (lesson iii above).
 
 ### 3.3 Phasing problems
 
@@ -260,6 +399,30 @@ The table gives derived-allele frequencies for key variants from 1000 Genomes Ph
 | rs4149056 (*SLCO1B1* c.521C) | 10.1% | 12.3% | 16.1% | 1.4% |
 
 Three consequences. First, *CYP2C19* poor metabolisers are about five times commoner in KHV than in Europeans (10.4% vs 2.1% by Hardy–Weinberg from the table), so clopidogrel resistance is commoner. Second, *NUDT15* c.415C>T is nearly absent in Europeans, which is why *TPMT* is the dominant thiopurine gene in European-ancestry patients but *NUDT15* must be tested in Asia; at q = 0.0606 in KHV, heterozygotes are $2 \times 0.0606 \times 0.9394 = 11.4\%$ and carriers of any copy 11.8%. Third, HLA-B\*15:02 has a frequency of 15.1% in a Kinh cord blood sample (Que et al. 2022) while the CPIC guideline reports an East Asian average of 6.9%, below 1% in Caucasians and not observed in Africans (Phillips et al. 2018): Kinh Vietnamese appear well above even the East Asian average (the methods and sampling differ, so compare cautiously). Guideline text that says "East Asian" is a poor proxy for Vietnam.
+
+The frequency table above can be rebuilt from the Ensembl REST API. This script requests Phase 3 allele frequencies for five variants and pivots them by population:
+
+```python
+import requests, pandas as pd
+
+# rsID: (label, forward-strand allele whose frequency is wanted)
+RS = {"rs4244285": ("CYP2C19*2", "A"), "rs12248560": ("CYP2C19*17", "T"),
+      "rs116855232": ("NUDT15 c.415C>T", "T"), "rs9923231": ("VKORC1 -1639G>A", "T"),
+      "rs4149056": ("SLCO1B1 c.521T>C", "C")}
+POPS = {f"1000GENOMES:phase_3:{p}": p for p in ["KHV", "EAS", "EUR", "AFR"]}
+rows = []
+for rs, (label, allele) in RS.items():
+    r = requests.get(f"https://rest.ensembl.org/variation/human/{rs}",
+                     params={"pops": 1, "content-type": "application/json"}, timeout=60)
+    r.raise_for_status()
+    for p in r.json()["populations"]:
+        if p["population"] in POPS and p["allele"] == allele:
+            rows.append((label, POPS[p["population"]], p["frequency"]))
+t = pd.DataFrame(rows, columns=["variant", "pop", "af"])
+print(t.pivot(index="variant", columns="pop", values="af")[list(POPS.values())].round(3))
+```
+
+Run in December 2026, it gives for *CYP2C19*\*2 0.283 (KHV), 0.312 (EAS), 0.145 (EUR) and 0.170 (AFR), and for *NUDT15* c.415C>T 0.061, 0.095, 0.002 and 0.001, the same values as the table. The allele must be named explicitly: the `minor_allele` field can be empty (it was for rs4244285), and an allele that is minor in one population can be major in another. Add further `rsID` entries to extend the table, and keep the KHV caveat that about 100 people give wide confidence intervals.
 
 ### 3.7 Association testing for new pharmacogenomic loci
 

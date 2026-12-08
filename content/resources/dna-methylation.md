@@ -60,6 +60,19 @@ $$
 
 Real methods ([Houseman et al. 2012](https://doi.org/10.1186/1471-2105-13-86); EpiDISH, [Teschendorff et al. 2017](https://doi.org/10.1186/s12859-017-1511-5)) solve the same equation over hundreds of reference CpGs with constrained least squares.
 
+### 1.5 Public datasets to practise on
+
+Every dataset below is public. Sizes are the download sizes reported by the host at the time of checking (December 2026).
+
+| Dataset | Accession | What it is | Size | Good for |
+|---|---|---|---|---|
+| minfiData | Bioconductor package `minfiData` 0.60.0 | Six Illumina 450K arrays in two groups, with IDATs shipped inside the package | 78 MB tarball | First minfi run, QC plots, normalisation comparisons |
+| FlowSorted.Blood.EPIC | [GSE110554](https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc=GSE110554) | 49 EPIC v1 arrays: sorted neutrophils, monocytes, B, CD4 T, CD8 T and NK cells plus 12 artificial mixtures; IDATs and sample sheet fields (cell type, sex, age) | 892 MB `RAW.tar` (98 IDAT files) | minfi or SeSAMe from raw IDATs, cell-type signal, sex check, deconvolution references |
+| Hannum blood 450K | [GSE40279](https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc=GSE40279) | 656 whole-blood 450K profiles across a wide age range; processed β values, not IDATs | 1.1 GB (`average_beta.txt.gz`; also four split files of about 300 MB) | Clocks, age EWAS, β matrix handling |
+| Cord blood CD4 T WGBS | [PRJNA690532](https://www.ebi.ac.uk/ena/browser/view/PRJNA690532), run SRR13377240 | Human whole-genome bisulfite, NextSeq 500, 36.3 M read pairs of 51 bp | 2.1 GB FASTQ (1.1 + 1.0 GB) | Bismark or bwa-meth to MethylDackel, M-bias, conversion QC |
+| Lambda conversion control | [SRR389222](https://www.ebi.ac.uk/ena/browser/view/SRR389222) | Bisulfite reads from unmethylated lambda phage DNA (1.08 M reads), deposited with a Drosophila methylome study | 27 MB FASTQ | Measuring bisulfite non-conversion in minutes |
+| HG002 nanopore 5mC and 5hmC | `s3://ont-open-data/giab_2025.01/` (public bucket, `--no-sign-request`) | Modified-base calls from the "sup" basecalling set for HG002 (flow cell PAW70337), as modkit bedMethyl files; the same folder holds a 99 GB haplotagged CRAM | 265 MB (`SAMPLE.wf_mods.ungrouped.bedmethyl.gz`) | modkit output format, genome-wide 5mC versus 5hmC, long-read versus array comparisons |
+
 ## 2. Intermediate: workflows by platform
 
 {{< figure src="images/guide/g7_platforms.png" caption="**Fig. 7.3 | Processing routes for four methylation platforms.** EPIC v2 arrays (IDAT intensities; SeSAMe or minfi with pOOBAH detection and dye-bias correction; β and M values per probe); WGBS and EM-seq (Bismark or bwa-meth on in silico converted genomes; M-bias trimming; CpG calls from C/T counts); Oxford Nanopore (POD5 signal; Dorado with a modified-base model to modBAM; modkit pileup); and PacBio HiFi (polymerase kinetics in HiFi BAM; Jasmine for 5mC, 5hmC and 6mA; MethBat, which replaces pb-CpG-tools). All converge on differentially methylated regions, cell-type deconvolution, epigenetic clocks, mQTL mapping and epigenome-wide association studies. Schematic." >}}
@@ -84,6 +97,76 @@ Single CpGs are noisy and correlated with their neighbours, so most analyses tes
 - **dmrseq** ([Korthauer et al. 2019](https://doi.org/10.1093/biostatistics/kxy007)) finds candidate regions and assesses them by permutation, controlling FDR at the region level.
 - For arrays, DMRcate and bumphunter play the same role.
 
+### 2.2 Try it on real data
+
+Three small routes, one per platform family. Versions assumed: R 4.6 with Bioconductor 3.24 (minfi, GEOquery), Bismark 0.24, Bowtie 2, Trim Galore, samtools 1.2x, pandas 2.x. Commands marked `# not executed here` were written from the tools' documentation and the file listings of the hosts, not run end to end.
+
+**A. EPIC array, from IDATs to β values** (GSE110554, 49 arrays; estimate: 4 cores, 16 GB, about 15 min; the 892 MB download dominates).
+
+```bash
+mkdir -p gse110554 && cd gse110554
+wget -q https://ftp.ncbi.nlm.nih.gov/geo/series/GSE110nnn/GSE110554/suppl/GSE110554_RAW.tar
+tar -xf GSE110554_RAW.tar     # 98 *_Grn/_Red.idat.gz files plus the EPIC manifest csv.gz
+```
+
+```r
+# not executed here
+library(minfi); library(GEOquery)
+base <- sub("_Grn.idat.gz$", "", list.files(".", pattern = "_Grn.idat.gz$"))
+rgSet <- read.metharray(base, force = TRUE)            # array type is read from the IDATs
+pd <- pData(getGEO("GSE110554", GSEMatrix = TRUE)[[1]]) # cell type, Sex and age are in the characteristics
+det <- detectionP(rgSet)
+cat("sample call rate:", range(colMeans(det < 0.01)), "\n")
+mSet <- preprocessNoob(rgSet)                          # Noob background and dye-bias correction
+beta <- getBeta(mSet)
+print(table(predictedSex = getSex(mapToGenome(mSet))$predictedSex))
+top <- order(apply(beta, 1, var, na.rm = TRUE), decreasing = TRUE)[1:50000]
+pc <- prcomp(t(na.omit(beta[top, ])))                  # colour PC1 vs PC2 by the cell-type field in pd
+```
+
+Sanity checks: every sample should have a call rate near 1 (a sample far below the others is a failed array); the predicted sex should match the `Sex` field of the sample sheet; and the first principal components should separate myeloid cells (neutrophils, monocytes) from lymphocytes, because cell type is the strongest axis of variation in blood methylation. SeSAMe alternative: `sesame::openSesame(idat_dir)` returns a β matrix with its default preparation pipeline.
+
+**B. Bisulfite sequencing, from FASTQ to CpG calls** (SRR13377240, restricted to chr21 so that the index is small; estimate: 8 cores, 16 GB, 1 to 2 h for 10 M pairs).
+
+```bash
+# not executed here (the FASTQ host was not reachable from the authoring environment)
+mkdir -p ref && curl -sL https://hgdownload.soe.ucsc.edu/goldenPath/hg38/chromosomes/chr21.fa.gz | gunzip > ref/chr21.fa
+bismark_genome_preparation --bowtie2 ref/
+for r in 1 2; do
+  curl -sL https://ftp.sra.ebi.ac.uk/vol1/fastq/SRR133/040/SRR13377240/SRR13377240_${r}.fastq.gz | zcat | head -n 40000000 | gzip > r${r}.fq.gz
+done                                          # first 10 M read pairs
+trim_galore --paired --cores 4 r1.fq.gz r2.fq.gz
+bismark --genome ref/ --parallel 2 -1 r1_val_1.fq.gz -2 r2_val_2.fq.gz -o bam/
+deduplicate_bismark --paired --bam --output_dir bam/ bam/r1_val_1_bismark_bt2_pe.bam
+bismark_methylation_extractor --paired-end --comprehensive --ignore_r2 2 --bedGraph \
+  --cytosine_report --genome_folder ref/ -o meth/ bam/r1_val_1_bismark_bt2_pe.deduplicated.bam
+zcat meth/*.bismark.cov.gz | awk '{m+=$5; u+=$6} END {printf "CpG methylation %.3f over %d calls\n", m/(m+u), m+u}'
+```
+
+Sanity checks: mapping efficiency in the Bismark report will be low (a few percent) because only chr21, about 1.5% of the genome, is in the index; the methylation of cytosines in CHG and CHH context (in the splitting report) should be 1% or less, the bisulfite non-conversion proxy; and CpG methylation of a human blood cell should be well above 50% genome-wide. The library is assumed to be directional; if the mapping efficiency is near zero, check the strand-specific alignment counts for a PBAT-type protocol. The bwa-meth route replaces the aligner and caller with `bwameth.py index ref/chr21.fa`, `bwameth.py --reference ref/chr21.fa -t 8 r1_val_1.fq.gz r2_val_2.fq.gz | samtools sort -o bm.bam -`, `MethylDackel mbias ref/chr21.fa bm.bam bm_mbias` (plot M-bias, then pass the suggested `--OT`/`--OB` trim limits) and `MethylDackel extract --mergeContext ref/chr21.fa bm.bam`.
+
+**C. Nanopore 5mC and 5hmC from a bedMethyl file** (265 MB; 8 GB RAM; the file was read in chunks, which takes a few minutes).
+
+```bash
+wget -q https://ont-open-data.s3.amazonaws.com/giab_2025.01/analysis/wf-human-variation/sup/HG002/PAW70337/output/SAMPLE.wf_mods.ungrouped.bedmethyl.gz -O bm.gz
+```
+
+```python
+import pandas as pd
+from collections import defaultdict
+cols = ["chrom", "start", "code", "depth", "pct"]      # bedMethyl columns 1, 2, 4, 10, 11
+tot = defaultdict(lambda: [0.0, 0])
+for ch in pd.read_csv("bm.gz", sep="\t", header=None, usecols=[0, 1, 3, 9, 10],
+                      names=cols, chunksize=5_000_000):
+    ch = ch[(ch.depth >= 10) & ~ch.chrom.str.contains("_|chrM|chrEBV", regex=True)]
+    for code, g in ch.groupby("code"):                 # m = 5mC, h = 5hmC, a = 6mA
+        tot[code][0] += g.pct.sum(); tot[code][1] += len(g)
+for code, (s, n) in tot.items():
+    print(code, "sites", n, "mean percent modified", round(s / n, 2))
+```
+
+Result of this run: 4,748,770 CpG positions with depth of at least 10 in each of the `m` and `h` rows, mean 5mC of 64.96% and mean 5hmC of 0.95%, plus 22,675 `a` (6mA) rows with mean 1.93%. 6mA calls in a human genome are best read as a noise floor of the model, not as a measured adenine methylation level. Sanity check: 5mC should be tens of percent and 5hmC should be a few percent or less; the opposite means the columns were misread. Note that the depth filter keeps only the best-covered sites, so these means describe that subset and not the genome as a whole.
+
 ## 3. Advanced
 
 ### 3.1 Platform comparisons
@@ -96,6 +179,21 @@ Differences between platforms are small per CpG but can change which regions a d
 ### 3.2 Haplotype-resolved methylation
 
 Long reads carry both the sequence variants and the methylation of the same molecule. Phasing reads with heterozygous SNPs (WhatsHap, HiPhase) then gives methylation per haplotype, which reveals imprinted regions (one parental allele methylated), X inactivation in females, and allele-specific methylation driven by a nearby variant: a methylation QTL observed within a single person.
+
+```bash
+# not executed here: phase reads with heterozygous SNPs, then pile up methylation per haplotype
+whatshap haplotag --reference ref.fa --ignore-read-groups phased.vcf.gz sample.modbam.bam -o hap.bam
+samtools index hap.bam
+modkit pileup hap.bam hap_out/ --cpg --ref ref.fa --combine-strands --partition-tag HP --prefix hap
+# writes hap_1.bed, hap_2.bed and hap_ungrouped.bed (bedMethyl, one file per HP tag value)
+```
+
+```python
+from scipy.stats import fisher_exact
+# haplotype 1: 18 methylated, 2 unmethylated reads; haplotype 2: 3 methylated, 17 unmethylated
+odds, p = fisher_exact([[18, 2], [3, 17]])
+print(f"p = {p:.2e}")      # 3.36e-06, the value in the allele-specific methylation example (section 3.8)
+```
 
 ### 3.3 Epigenetic clocks
 
@@ -114,6 +212,29 @@ $$
 | DunedinPACE | Pace of ageing from repeated measures | [Belsky et al. 2022](https://doi.org/10.7554/eLife.73420) |
 
 Single-CpG noise makes clocks unreliable between technical replicates; principal-component versions ([Higgins-Chen et al. 2022](https://doi.org/10.1038/s43587-022-00248-2)) fix much of this. "Age acceleration" is the residual of predicted on chronological age and is confounded by cell composition, so adjust for estimated cell fractions.
+
+```python
+# Horvath (2013) age transformation and its inverse; adult.age = 20
+import numpy as np
+def anti_trafo(x, adult_age=20):
+    x = np.asarray(x, float)
+    return np.where(x < 0, (1 + adult_age) * np.exp(x) - 1, (1 + adult_age) * x + adult_age)
+
+print(anti_trafo([-1, 0, 1]))     # [ 6.73 20. 41. ]: negative scores map to children, positive to adults
+# with a weight Series `coef` (CpG -> weight, from the clock's supplementary table) and intercept b0:
+# pred_age = anti_trafo(b0 + beta[coef.index].values @ coef.values)   # beta: samples x CpGs, no missing values
+```
+
+```python
+# not executed here: pyaging ships the published clock weights
+import pandas as pd, pyaging as pya
+df = pd.read_csv("beta_samples_by_cpg.csv.gz", index_col=0)   # rows = samples, columns = CpG IDs, plus an 'age' column
+adata = pya.pp.df_to_adata(df, metadata_cols=["age"], imputer_strategy="knn")
+pya.pred.predict_age(adata, ["Horvath2013", "Hannum", "PhenoAge"])
+print(adata.obs[["age", "horvath2013", "hannum", "phenoage"]].head())
+```
+
+The pyaging package ([Camillo et al. 2024](https://doi.org/10.1093/bioinformatics/btae200)) bundles the published weights of many clocks. On the array route of section 2.2, the β matrix of GSE110554 (49 sorted-cell and mixture samples with a stated age) can be written transposed with `data.table::fwrite(as.data.frame(t(beta)), "beta_samples_by_cpg.csv.gz")` and used here. Check that predicted and stated ages correlate, then look at the residual by cell type: sorted cell types sit at different offsets, which is the cell-composition confounding of age acceleration described in section 3.6. Sorted cells are outside the training data of whole-blood clocks, so the absolute errors are not a performance estimate.
 
 ### 3.4 Reference atlases and cfDNA
 
@@ -142,6 +263,18 @@ where $i$ indexes CpGs, $j$ samples, $x_j$ is the trait (for example pack-years 
 > Step 3. Genomic-control correction divides by $\lambda$: $\chi^2_{\text{GC}} = 36.0/1.49 = 24.1$, $p = 9.2 \times 10^{-7}$, which does **not** pass. The same CpG is significant or not depending on whether the inflation is real bias or true polygenic signal, which is why an empirical-null method (bacon) and replication, not a single threshold, decide.
 >
 > Step 4. On the β scale, a CpG at β = 0.80 has $M = \log_2(0.80/0.20) = 2.00$; a shift of $-0.30$ gives $M = 1.70$, so $\beta = 2^{1.70}/(1 + 2^{1.70}) = 0.765$, a change of $-0.035$ (3.5 percentage points). Always report the effect on β as well, since a statistically strong shift of a few percentage points may be of little biological consequence.
+
+```r
+# not executed here: the per-CpG model with limma, genomic inflation and an empirical null
+library(limma); library(bacon)
+M <- minfi::logit2(beta)                          # beta -> M values
+design <- model.matrix(~ pack_years + age + sex + Neu + Mono + Bcell + CD4T + CD8T + batch, data = pd)  # NK dropped
+fit <- eBayes(lmFit(M, design))
+tt <- topTable(fit, coef = "pack_years", number = Inf, sort.by = "none")
+lambda <- median(qchisq(tt$P.Value, df = 1, lower.tail = FALSE)) / qchisq(0.5, df = 1)
+bc <- bacon(teststatistics = tt$t)                # empirical null; use inflation(bc) and bias(bc)
+p_bacon <- pval(bc)
+```
 
 ### 3.6 Clocks: types, reliability and age acceleration
 
@@ -215,6 +348,18 @@ $$
 | Empirical null (bacon) | Most test statistics come from a null that is approximately normal | Correcting EWAS inflation and bias | bacon | Fails if a large fraction of CpGs truly associate |
 
 **Choosing.** Counts from sequencing with replicates: beta-binomial with smoothing, or dmrseq at region level. Arrays: a linear model on M-values with cell fractions and ancestry PCs, followed by bacon. A prediction target: penalised regression on a large training set, validated on another cohort and platform. Mixtures: constrained regression with a reference built for the same platform. Related individuals: a mixed model.
+
+```r
+# not executed here: region-level differential methylation from Bismark coverage files
+library(bsseq); library(DSS); library(dmrseq)
+files <- c("C1.bismark.cov.gz", "C2.bismark.cov.gz", "C3.bismark.cov.gz",
+           "T1.bismark.cov.gz", "T2.bismark.cov.gz", "T3.bismark.cov.gz")
+bs <- read.bismark(files, colData = data.frame(row.names = c("C1","C2","C3","T1","T2","T3"),
+                   group = rep(c("ctrl", "case"), each = 3)), rmZeroCov = TRUE)
+dml <- DMLtest(bs, group1 = c("C1","C2","C3"), group2 = c("T1","T2","T3"), smoothing = TRUE)  # beta-binomial
+dmr <- callDMR(dml, p.threshold = 0.01, minlen = 50, minCG = 3)
+reg <- dmrseq(bs = bs, testCovariate = "group", cutoff = 0.05, minNumRegion = 5)               # permutation FDR
+```
 
 ## 4. Future directions (2024–2026)
 
