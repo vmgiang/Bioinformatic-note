@@ -12,11 +12,11 @@ T2T-CHM13 and HPRC graphs are moving from research to production: HPRC Release 2
 
 ## 2. Long reads as one assay for many questions
 
-One long-read run now gives SNVs, SVs, tandem repeats, phasing and methylation together. Population catalogues exist: 1,019 long-read genomes from the 1000 Genomes samples ([Schloissnig et al. 2025](https://doi.org/10.1038/s41586-025-09290-7)) and HGSVC3 ([Logsdon et al. 2025](https://doi.org/10.1038/s41586-025-09140-6)). Details: [genetic variation](../genetic-variation/#35-structural-variants), [DNA methylation](../dna-methylation/).
+One long-read run now gives SNVs, SVs, tandem repeats, phasing and methylation together. Population catalogues exist: 1,019 long-read genomes from the 1000 Genomes samples ([Schloissnig et al. 2025](https://doi.org/10.1038/s41586-025-09290-7)) and HGSVC3 ([Logsdon et al. 2025](https://doi.org/10.1038/s41586-025-09140-6)). Details: [genetic variation](../genetic-variation/#38-structural-variants), [DNA methylation](../dna-methylation/).
 
 ## 3. Biobank-scale whole genomes
 
-UK Biobank WGS for about 490,000 participants ([2025](https://doi.org/10.1038/s41586-025-09272-9)) and All of Us ([2024](https://doi.org/10.1038/s41586-023-06957-x)) shift the problem from calling variants to computing on them: rare-variant tests, distributed engines and summary-statistic methods. Details: [genetic variation](../genetic-variation/#34-biobank-scale).
+UK Biobank WGS for about 490,000 participants ([2025](https://doi.org/10.1038/s41586-025-09272-9)) and All of Us ([2024](https://doi.org/10.1038/s41586-023-06957-x)) shift the problem from calling variants to computing on them: rare-variant tests, distributed engines and summary-statistic methods. Details: [genetic variation](../genetic-variation/#37-biobank-scale).
 
 ## 4. Sequence-to-function models
 
@@ -36,7 +36,7 @@ Logan assembled the public sequencing archive at very large scale ([Chikhi et al
 
 ## 8. Diverse reference data, including Southeast Asia
 
-VN1K ([Tran et al. 2026](https://doi.org/10.1038/s41467-026-75375-0)), SG10K, GenomeAsia 100K and Southeast Asian imputation panels make ancestry-matched imputation, HLA typing and fine-mapping possible for Vietnamese and neighbouring populations. The remaining gap is functional data (eQTL, caQTL, mQTL) in the same ancestries. Details: [genetic variation](../genetic-variation/#36-asian-and-vietnamese-reference-data).
+VN1K ([Tran et al. 2026](https://doi.org/10.1038/s41467-026-75375-0)), SG10K, GenomeAsia 100K and Southeast Asian imputation panels make ancestry-matched imputation, HLA typing and fine-mapping possible for Vietnamese and neighbouring populations. The remaining gap is functional data (eQTL, caQTL, mQTL) in the same ancestries. Details: [genetic variation](../genetic-variation/#39-asian-and-vietnamese-reference-data).
 
 ## 9. Workflow languages grow up
 
