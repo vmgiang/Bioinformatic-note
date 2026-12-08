@@ -9,7 +9,7 @@ A curriculum from the command line to fine-mapping, the curated lists worth foll
 
 ## 1. A curriculum, beginner to advanced
 
-{{< figure src="images/guide/g13_roadmap.png" caption="**Figure 13.1.** Five stages. Each depends on the one before it: statistics before any assay, one assay end to end before statistical genetics, and engineering last, when there is something worth scaling. draw.io diagram." >}}
+{{< figure src="images/guide/g13_roadmap.png" caption="**Fig. 13.1 | A five-stage curriculum.** (1) Tools: Unix shell, Git, Python or R, conda and containers. (2) Statistics: distributions, testing, false discovery rate, generalised linear and mixed models, Bayesian methods. (3) One assay end to end, beginning by reproducing one published figure. (4) Statistical genetics: quality control, GWAS, linkage disequilibrium, imputation, fine-mapping, polygenic scores. (5) Engineering: workflows, cloud, Spark and Hail, testing, provenance. Each stage builds on the one before it. Schematic." >}}
 
 | Stage | What to learn | Material |
 |---|---|---|

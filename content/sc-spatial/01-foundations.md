@@ -8,9 +8,9 @@ next: /sc-spatial/02-single-cell-technology
 
 ## 1.1 Three ways to look at the same tissue
 
-A piece of tissue is a mixture of many cell types, each in many states, arranged in a specific spatial architecture. Three technologies see this mixture differently (Figure 1).
+A piece of tissue is a mixture of many cell types, each in many states, arranged in a specific spatial architecture. Three technologies see this mixture differently (Fig. 1).
 
-{{< figure src="images/sc-spatial/bulk-sc-spatial.jpg" caption="**Figure 1.** Bulk RNA-seq averages all cells and loses both cell identity and location; single-cell RNA-seq gives one profile per cell but loses location; spatial transcriptomics keeps expression and location together. Created in BioRender." >}}
+{{< figure src="images/sc-spatial/bulk-sc-spatial.jpg" caption="**Fig. 1 | What bulk, single-cell and spatial transcriptomics keep and lose.** **a**, Bulk RNA-seq homogenises a tissue of epithelial, immune and fibroblast cells and reports one averaged profile, losing both cell identity and location. **b**, Single-cell RNA-seq gives one profile per cell, which can be clustered, but loses location. **c**, Spatial transcriptomics measures expression on a tissue section and keeps expression and location together. Created in BioRender." >}}
 
 **Bulk RNA-seq** measures one averaged profile per sample. If a sample contains $K$ cell types in proportions $\pi_k$, and cell type $k$ expresses gene $g$ at mean level $\mu_{kg}$, the bulk measurement of gene $g$ is
 
@@ -30,9 +30,9 @@ For each gene, the right-hand side of equation (1) holds $K$ unknown proportions
 >
 > $$\bar{x}^{\text{healthy}} = 0.2 \times 10 + 0.8 \times 1 = 2.8, \qquad \bar{x}^{\text{disease}} = 0.6 \times 10 + 0.4 \times 1 = 6.4 .$$
 >
-> Bulk RNA-seq reports gene $g$ as up 2.3-fold in disease, a textbook "differentially expressed gene", although no cell changed its expression (Figure 2). Single-cell data separate the two explanations: $\mu_{kg}$ is unchanged and $\pi_A$ tripled. This is the reason composition-aware analysis (deconvolution, differential abundance) appears throughout this chapter.
+> Bulk RNA-seq reports gene $g$ as up 2.3-fold in disease, a textbook "differentially expressed gene", although no cell changed its expression (Fig. 2). Single-cell data separate the two explanations: $\mu_{kg}$ is unchanged and $\pi_A$ tripled. This is the reason composition-aware analysis (deconvolution, differential abundance) appears throughout this chapter.
 
-{{< figure src="images/sc-spatial/composition.png" caption="**Figure 2.** A composition effect. **a**, expression per cell type is identical in control (grey) and disease (red). **b**, the fraction of type A triples. **c**, the bulk average rises 2.3-fold. Values computed from equation (1) with the numbers in the worked example." >}}
+{{< figure src="images/sc-spatial/composition.png" caption="**Fig. 2 | A change in composition alone can change bulk expression.** **a**, Mean expression per cell type is identical in control (grey) and disease (red). **b**, The fraction of cell type A triples, from 20% to 60%. **c**, The bulk average rises 2.3-fold, from 2.8 to 6.4. Values computed from equation (1) with the numbers of the worked example." >}}
 
 ## 1.2 What a single-cell dataset looks like
 
@@ -58,15 +58,15 @@ Two terms need to be kept apart from the start. A **cell type** is a relatively 
 
 ## 1.3 More than RNA from one cell
 
-The same cell can be measured at several molecular layers (Figure 3). Some assays measure one layer per cell (scATAC-seq for chromatin accessibility); multi-omic assays measure two or more layers in the same cell (10x Multiome for RNA plus ATAC; CITE-seq for RNA plus surface proteins). Section [2.5]({{< relref "/sc-spatial/02-single-cell-technology.md#25-modalities-beyond-rna" >}}) describes the common ones.
+The same cell can be measured at several molecular layers (Fig. 3). Some assays measure one layer per cell (scATAC-seq for chromatin accessibility); multi-omic assays measure two or more layers in the same cell (10x Multiome for RNA plus ATAC; CITE-seq for RNA plus surface proteins). Section [2.5]({{< relref "/sc-spatial/02-single-cell-technology.md#25-modalities-beyond-rna" >}}) describes the common ones.
 
-{{< figure src="images/sc-spatial/modalities.jpg" caption="**Figure 3.** Molecular layers that can be measured in single cells and the assays that measure them. Created in BioRender." >}}
+{{< figure src="images/sc-spatial/modalities.jpg" caption="**Fig. 3 | Molecular layers that can be measured in single cells.** Genome (scDNA-seq; copy number and SNVs), chromatin accessibility (scATAC-seq), DNA methylation (snmC-seq, scBS-seq), transcriptome (scRNA-seq, snRNA-seq), surface proteins (CITE-seq; antibody-derived tags), immune receptors (scTCR-seq and scBCR-seq; V(D)J) and perturbations (Perturb-seq; CRISPR guide RNA plus scRNA-seq). Created in BioRender." >}}
 
 ## 1.4 A short history
 
 Figure 4 places the key technologies on a timeline. Three periods stand out.
 
-{{< figure src="images/sc-spatial/timeline.png" caption="**Figure 4.** Milestones in single-cell and spatial transcriptomics, 2009–2026. Each year is that of first publication (paper or preprint, online date) or commercial launch; some items are covered later in the chapter or given only for context. draw.io diagram." >}}
+{{< figure src="images/sc-spatial/timeline.png" caption="**Fig. 4 | Milestones in single-cell and spatial transcriptomics, 2009–2026.** Years are those of first publication (paper or preprint, online date) or commercial launch. The three bands mark the birth of scRNA-seq (2009–2014), high throughput and the arrival of spatial methods (2015–2019), and high resolution and AI (2020–2026). Some items are covered later in the chapter; others are given for context only." >}}
 
 **Birth of scRNA-seq (2009–2014).** Tang and colleagues sequenced the transcriptome of a single mouse blastomere in 2009 ([Tang et al. 2009](https://doi.org/10.1038/nmeth.1315)). Plate-based protocols such as Smart-seq2 ([Picelli et al. 2013](https://doi.org/10.1038/nmeth.2639)) and CEL-seq ([Hashimshony et al. 2012](https://doi.org/10.1016/j.celrep.2012.08.003)) made the method reproducible, and MARS-seq ([Jaitin et al. 2014](https://doi.org/10.1126/science.1247651)) began to scale it. In parallel, in situ sequencing with padlock probes and rolling circle amplification ([Ke et al. 2013](https://doi.org/10.1038/nmeth.2563)) laid the chemical foundation that Xenium uses today.
 

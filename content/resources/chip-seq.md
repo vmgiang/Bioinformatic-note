@@ -7,7 +7,7 @@ math: true
 
 Mapping where a transcription factor binds or a histone modification sits.
 
-{{< figure src="images/guide/g6_methods.jpg" caption="**Figure 6.1.** Three ways to map a protein or histone mark on chromatin. ChIP-seq crosslinks, shears and immunoprecipitates; CUT&RUN tethers protein A–MNase to an antibody in intact nuclei and releases the cut fragments; CUT&Tag tethers protein A–Tn5, which inserts sequencing adapters next to the target. Created in BioRender." >}}
+{{< figure src="images/guide/g6_methods.jpg" caption="**Fig. 6.1 | Three methods for mapping protein binding and histone marks.** **a**, ChIP-seq: chromatin is crosslinked with formaldehyde, sonicated and immunoprecipitated with antibody-coated magnetic beads; crosslinks are reversed before sequencing. **b**, CUT&RUN: in permeabilised nuclei bound to beads, an antibody tethers protein A–MNase to the target, which cleaves and releases the bound fragments. **c**, CUT&Tag: an antibody tethers protein A–Tn5, which inserts sequencing adapters next to the target; tagged fragments are amplified by PCR. Created in BioRender." >}}
 
 ## 1. Beginner
 
@@ -54,7 +54,7 @@ ENCODE's complexity metrics count genomic positions where reads start:
 
 ## 2. Intermediate: the workflow
 
-{{< figure src="images/guide/g6_workflow.png" caption="**Figure 6.2.** A ChIP-seq and CUT&Tag workflow. The shape of the target decides the peak-calling mode; replicates decide reproducibility (IDR or consensus); differential binding uses count models. draw.io diagram." >}}
+{{< figure src="images/guide/g6_workflow.png" caption="**Fig. 6.2 | ChIP-seq and CUT&Tag analysis workflow.** After alignment and filtering (Bowtie2; blacklisted regions removed), the shape of the target decides the peak-calling mode: narrow for transcription factors, H3K4me3 and H3K27ac (MACS3); broad for H3K27me3, H3K36me3 and H3K9me3 (MACS3 in broad mode, SICER). CUT&RUN and CUT&Tag use SEACR or MACS3 with spike-in scaling. Replicates decide reproducibility (IDR < 0.05 or consensus peaks), and differential binding uses count models (DiffBind, csaw). Quality control: NRF, PBC1, NSC, RSC and FRiP (ENCODE), fingerprint plots, and input or IgG controls for ChIP. Schematic." >}}
 
 | Step | Tools | Notes |
 |---|---|---|
@@ -76,7 +76,7 @@ ENCODE's complexity metrics count genomic positions where reads start:
 | RSC | Relative strand cross-correlation (fragment peak vs read-length "phantom" peak) | > 0.8 |
 | FRiP | Fraction of reads in peaks | ≥ 1% for TFs; higher for histone marks |
 
-{{< figure src="images/guide/g6_qc.png" caption="**Figure 6.3.** Left: strand cross-correlation of a simulated TF ChIP. Reads on the + strand mark fragment starts and reads on the − strand mark fragment ends, so the two strands correlate best when shifted by the fragment length (200 bp here); a strong fragment peak relative to the background is what NSC and RSC measure. Middle and right: a narrow TF peak and a broad histone domain need different calling modes. Simulated data." >}}
+{{< figure src="images/guide/g6_qc.png" caption="**Fig. 6.3 | Strand cross-correlation and peak shape.** **a**, Correlation between plus- and minus-strand read coverage of a simulated transcription-factor ChIP as a function of strand shift. Plus-strand reads mark fragment starts and minus-strand reads mark fragment ends, so the correlation peaks at the fragment length (200 bp; dotted line); NSC and RSC measure the height of this peak relative to background. **b**,**c**, A narrow transcription-factor peak (**b**) and a broad H3K27me3 domain (**c**) need different peak-calling modes; coverage is scaled to its maximum. Data are simulated." >}}
 
 In real data, a second "phantom" peak appears at the read length, caused by mappability; RSC compares the fragment peak with it. A failed ChIP shows a phantom peak but no fragment peak.
 

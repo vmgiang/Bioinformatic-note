@@ -7,7 +7,7 @@ math: true
 
 From a blood sample to genotypes, from genotypes to association, and from association to causal variants, heritability and polygenic scores. This is the flagship chapter of the guide. The beginner part assumes only basic statistics; the advanced part is written for someone who already runs GWAS.
 
-{{< figure src="images/guide/g1_genotyping.jpg" caption="**Figure 1.1.** Three ways to genotype the same DNA sample. A SNP array reads a fixed set of preselected sites from probe fluorescence; short-read whole-genome sequencing (WGS) reads short fragments that are aligned to a reference; long-read WGS reads molecules of tens of kilobases, so single reads span structural variants and carry phase and methylation. Created in BioRender." >}}
+{{< figure src="images/guide/g1_genotyping.jpg" caption="**Fig. 1.1 | Three ways to genotype the same DNA sample.** Genomic DNA from one blood sample (left) can be read in three ways. **a**, A SNP array reads about 700,000 preselected sites from the fluorescence of allele-specific probes. **b**, Short-read whole-genome sequencing (WGS; 30×) reads ~400-bp fragments as 150-bp paired-end reads aligned to a reference genome, and calls SNVs and small indels genome-wide. **c**, Long-read WGS (Oxford Nanopore or PacBio HiFi) reads molecules of 15–100 kb, so single reads span structural variants and carry phase and methylation. Created in BioRender." >}}
 
 ## 1. Beginner
 
@@ -114,9 +114,9 @@ For $D > 0$, $D_{\max} = \min\{p_A(1-p_B),\,(1-p_A)p_B\} = \min\{0.30, 0.20\} = 
 
 $r^2$ is what matters for tagging and imputation. A test at a tag SNP with $r^2 = 0.167$ to the causal variant has the non-centrality of the causal test multiplied by $r^2$, so it needs about six times the sample size for the same power.
 
-LD exists because haplotypes are inherited in blocks that recombination breaks down over generations. The expected $r^2$ between two loci depends on the product of effective population size $N_e$ and recombination rate $c$ ([Hill and Weir 1988](https://doi.org/10.1016/0040-5809%2888%2990004-4)): small or bottlenecked populations keep LD over longer distances (Figure 1.2). This is why the same GWAS needs more SNPs in African-ancestry samples, and why an LD reference from one population fits another poorly.
+LD exists because haplotypes are inherited in blocks that recombination breaks down over generations. The expected $r^2$ between two loci depends on the product of effective population size $N_e$ and recombination rate $c$ ([Hill and Weir 1988](https://doi.org/10.1016/0040-5809%2888%2990004-4)): small or bottlenecked populations keep LD over longer distances (Fig. 1.2). This is why the same GWAS needs more SNPs in African-ancestry samples, and why an LD reference from one population fits another poorly.
 
-{{< figure src="images/guide/g1_ld_decay.png" caption="**Figure 1.2.** Expected LD between two SNPs as a function of distance, from the Hill and Weir formula with C = 4·Nₑ·c, recombination 1 cM per Mb and a sample of 500. Model curves, not data. Smaller populations keep LD over longer distances." >}}
+{{< figure src="images/guide/g1_ld_decay.png" caption="**Fig. 1.2 | Linkage disequilibrium decays with distance, more slowly in smaller populations.** Expected *r*² between two SNPs as a function of physical distance under the Hill–Weir formula, with *C* = 4*N*<sub>e</sub>*c*, a recombination rate of 1 cM per Mb and a sample size of 500, for *N*<sub>e</sub> = 3,000 (orange) and 20,000 (blue). Curves are model expectations, not data." >}}
 
 ### 1.7 Worked example: F<sub>ST</sub>
 
@@ -151,7 +151,7 @@ The conventional genome-wide threshold, $5 \times 10^{-8}$, is a Bonferroni corr
 
 ## 2. Intermediate: the standard workflow
 
-{{< figure src="images/guide/g1_workflow.png" caption="**Figure 1.3.** The two routes from samples to summary statistics, and what is done with them. Every arrow carries a QC step. draw.io diagram." >}}
+{{< figure src="images/guide/g1_workflow.png" caption="**Fig. 1.3 | From samples to summary statistics.** The array route (top) and the sequencing route (middle) converge on association testing, whose summary statistics feed fine-mapping, heritability and genetic correlation, colocalisation and polygenic scores (bottom). Quality control is applied at every step: call rate, Hardy–Weinberg equilibrium, heterozygosity, relatedness, ancestry PCA, imputation *R*², genomic inflation (λ) and the LDSC intercept. Schematic." >}}
 
 ### 2.1 From reads to a joint call set
 
@@ -197,7 +197,7 @@ The thresholds most protocols use ([Anderson et al. 2010](https://doi.org/10.103
 
 Allele frequencies differ between ancestries, and so do many traits for non-genetic reasons. A SNP that differs in frequency between two groups will then look associated with any trait that also differs between them. The standard correction ([Price et al. 2006](https://doi.org/10.1038/ng1847)) is to compute principal components of the standardised genotype matrix and include the top ones as covariates.
 
-{{< figure src="images/guide/g1_pca.png" caption="**Figure 1.4.** PCA of simulated genotypes: three populations drawn from a common ancestor under the Balding–Nichols model (F<sub>ST</sub> 0.02, 0.05 and 0.10 from the ancestor; 200 people each; 5,000 SNPs) and 150 people admixed between populations 1 and 2 in random proportions. Admixed individuals fall on the line between their source populations." >}}
+{{< figure src="images/guide/g1_pca.png" caption="**Fig. 1.4 | Admixed individuals lie between their source populations in genotype PCA.** First two principal components of 5,000 simulated SNPs in three populations of 200 individuals each, drawn from a common ancestor under the Balding–Nichols model (*F*<sub>ST</sub> = 0.02, 0.05 and 0.10 from the ancestor), and 150 individuals admixed between populations 1 and 2 in random proportions. Axis labels give the variance explained by each component. Data are simulated." >}}
 
 Practical points:
 
@@ -209,7 +209,7 @@ Practical points:
 
 **Phasing** assigns each allele to one of the two chromosomes. **Imputation** fills in untyped sites by recognising, along each phased haplotype, which reference haplotypes it most resembles.
 
-{{< figure src="images/guide/g1_imputation.png" caption="**Figure 1.5.** Imputation as copying. A target haplotype typed at four sites is matched to the reference haplotypes; it resembles H2 on the left and H4 on the right, and the untyped alleles are filled in from those segments. Real imputation uses a hidden Markov model over all haplotypes and returns probabilities, not a single path. draw.io diagram." >}}
+{{< figure src="images/guide/g1_imputation.png" caption="**Fig. 1.5 | Genotype imputation copies alleles from matching reference haplotypes.** A target haplotype typed at four of eight sites is compared with five reference haplotypes (H1–H5). It matches H2 over sites 1–5 and H4 over sites 6–8, and its untyped alleles are filled in from those segments; the switch between them corresponds to a historical recombination. Imputation software uses a hidden Markov model over all reference haplotypes and returns allele probabilities rather than a single path. Schematic." >}}
 
 The model behind almost every tool is the Li–Stephens hidden Markov model ([Li and Stephens 2003](https://doi.org/10.1093/genetics/165.4.2213)): the hidden state is "which reference haplotype am I copying", transitions between states happen at a rate set by the recombination map, and emissions allow a small mismatch probability for mutation and error. The posterior over states gives, at each untyped site, the probability of each allele.
 
@@ -228,7 +228,7 @@ The model behind almost every tool is the Li–Stephens hidden Markov model ([Li
 
 ### 2.5 Association testing
 
-{{< figure src="images/guide/g1_manhattan_qq.png" caption="**Figure 1.6.** A simulated GWAS of 300,000 SNPs with six associated loci and mild genome-wide inflation (z-scores scaled by √1.06). Left: Manhattan plot; the red line is 5 × 10⁻⁸. Right: QQ plot with a 95% band for the null; the early lift-off reflects the inflation, the tail reflects the true loci." >}}
+{{< figure src="images/guide/g1_manhattan_qq.png" caption="**Fig. 1.6 | A simulated genome-wide association study.** 300,000 SNPs with six associated loci and mild genome-wide inflation (*z* scores scaled by √1.06). **a**, Manhattan plot; dashed line, genome-wide significance (*P* = 5 × 10⁻⁸). **b**, Quantile–quantile plot of observed against expected −log₁₀*P*, with the 95% band expected under the null (grey); λ<sub>GC</sub> = 1.06. The early departure from the diagonal reflects inflation; the tail reflects the associated loci. Data are simulated." >}}
 
 **Mixed models.** Relatedness and fine structure are absorbed by a random effect with covariance proportional to the genetic relationship matrix (GRM):
 
@@ -277,7 +277,7 @@ $$
 >
 > Now three variants with Bayes factors 1000, 300 and 2. The sum is 1302, so the PIPs are 0.768, 0.230 and 0.002. Sorting by PIP and adding until the total reaches 0.95 gives the **95% credible set** {variant 1, variant 2}.
 
-{{< figure src="images/guide/g1_finemap.png" caption="**Figure 1.7.** Simulated fine-mapping of one locus (3,000 individuals, 120 SNPs in strong LD, one causal SNP at index 60). Top: association p-values coloured by r² to the lead SNP. Bottom: posterior inclusion probabilities under one causal variant; the 95% credible set (orange) has three SNPs. The lead SNP (61) is not the causal one; the causal SNP is in the set with a smaller PIP." >}}
+{{< figure src="images/guide/g1_finemap.png" caption="**Fig. 1.7 | The lead SNP need not be the causal SNP.** Fine-mapping of one simulated locus (3,000 individuals; 120 SNPs in strong linkage disequilibrium; one causal SNP at index 60). **a**, Association −log₁₀*P* for each SNP, coloured by *r*² with the lead SNP (diamond, index 61); dashed line, *P* = 5 × 10⁻⁸. **b**, Posterior inclusion probabilities (PIP) assuming one causal variant. The 95% credible set (orange) contains three SNPs, including the causal SNP (dotted line), whose PIP is smaller than that of the lead SNP. Data are simulated." >}}
 
 Figure 1.7 shows the lesson in one picture: the most significant SNP is a neighbour of the causal variant, carried up by LD and noise. Fine-mapping does not pick the causal SNP; it gives a set that contains it with stated probability.
 
@@ -323,7 +323,7 @@ $$
 
 > **Worked example.** Three SNPs with weights 0.10, −0.05 and 0.20 and an individual's dosages 2, 1 and 0.5: PGS $= 0.2 - 0.05 + 0.1 = 0.25$. On its own the number means nothing; it is compared with the distribution in an ancestry-matched reference sample and reported as a z-score or percentile.
 
-{{< figure src="images/guide/g1_pgs.png" caption="**Figure 1.8.** A simulated score that explains 8% of liability for a disease with 10% prevalence (100,000 people). Left: cases and controls overlap heavily (AUC 0.66). Right: prevalence rises from 3.2% in the bottom decile to 20.9% in the top. A score can stratify risk in a population while saying little about any one person." >}}
+{{< figure src="images/guide/g1_pgs.png" caption="**Fig. 1.8 | A polygenic score stratifies a population but predicts poorly for individuals.** Simulated score explaining 8% of liability for a disease with 10% prevalence (*n* = 100,000). **a**, Score distributions in cases and controls overlap heavily (AUC = 0.66). **b**, Prevalence by score decile, rising from 3.2% in the lowest to 20.9% in the highest; dashed line, population prevalence. Data are simulated." >}}
 
 The weights are not the raw GWAS betas: methods shrink them using LD.
 
@@ -348,9 +348,9 @@ At this scale the bottlenecks are I/O and memory, not statistics. Columnar or bl
 
 ### 3.8 Structural variants
 
-{{< figure src="images/guide/g1_sv_types.png" caption="**Figure 1.9.** Five classes of structural variant, the signature each leaves in short-read data, and how a long read sees it. draw.io diagram." >}}
+{{< figure src="images/guide/g1_sv_types.png" caption="**Fig. 1.9 | Classes of structural variant and the evidence for each.** Deletion, tandem duplication, inversion, insertion and translocation, each drawn as reference and sample haplotypes, with the signature it leaves in short-read data (discordant read pairs, split reads, read depth, soft-clipping) and the way a single long read reveals it. Schematic." >}}
 
-Short-read SV callers each use part of the evidence in Figure 1.9 (discordant pairs, split reads, depth), so each sees a different subset. A common design runs several callers (Manta, DELLY, GRIDSS, CNVnator) and merges calls supported by at least two with SURVIVOR. Recall stays low for insertions longer than the read and for SVs in repeats.
+Short-read SV callers each use part of the evidence in Fig. 1.9 (discordant pairs, split reads, depth), so each sees a different subset. A common design runs several callers (Manta, DELLY, GRIDSS, CNVnator) and merges calls supported by at least two with SURVIVOR. Recall stays low for insertions longer than the read and for SVs in repeats.
 
 Long reads change this:
 

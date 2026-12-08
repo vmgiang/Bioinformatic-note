@@ -31,9 +31,9 @@ The parameter $\theta$ measures **overdispersion**: as $\theta \to \infty$ the N
 >
 > With $\mu = 5$, $\theta = 10$: $\operatorname{Var} = 5 + 25/10 = 7.5$, larger than the Poisson value of 5. The NB probability of a zero count is $\left(\frac{\theta}{\theta + \mu}\right)^{\theta} = (10/15)^{10} \approx 0.017$, compared with $e^{-5} \approx 0.007$ under the Poisson.
 >
-> For a lowly expressed gene with $\mu = 0.1$: the Poisson gives $P(0) = e^{-0.1} = 0.905$; the NB with $\theta = 10$ gives $(10/10.1)^{10} \approx 0.905$. More than 90% of cells have a zero count for this gene, and this is fully explained by sampling noise (Figure 20).
+> For a lowly expressed gene with $\mu = 0.1$: the Poisson gives $P(0) = e^{-0.1} = 0.905$; the NB with $\theta = 10$ gives $(10/10.1)^{10} \approx 0.905$. More than 90% of cells have a zero count for this gene, and this is fully explained by sampling noise (Fig. 20).
 
-{{< figure src="images/sc-spatial/mean-variance.png" caption="**Figure 20.** Count models. **a**, variance against mean under the Poisson and the negative binomial (equation 3); the models agree at small means and diverge at large means. **b**, probability of a zero count against the mean: for lowly expressed genes most counts are zero under both models. Curves computed directly from the formulas." >}}
+{{< figure src="images/sc-spatial/mean-variance.png" caption="**Fig. 20 | Poisson and negative binomial count models.** **a**, Variance against mean μ under the Poisson and the negative binomial (equation (3)) with θ = 1 and θ = 10; the models agree at small means and diverge at large means (point: μ = 5, θ = 10, variance 7.5). **b**, Probability of a zero count against the mean; for lowly expressed genes most counts are zero under both models. Curves computed from the formulas." >}}
 
 The example touches an old debate. Early methods treated zeros in scRNA-seq as "dropouts", a separate technical phenomenon requiring **zero-inflated** models. Svensson showed that for droplet data with UMIs, the number of zeros matches what the NB predicts; no extra zero-inflation component is needed ([Svensson 2020](https://doi.org/10.1038/s41587-019-0379-5)). Most zeros mean "not sampled", not "gene off" and not "failed experiment". In practice: zeros need not be "filled in" before analysis, and the NB is a sound default for UMI data.
 

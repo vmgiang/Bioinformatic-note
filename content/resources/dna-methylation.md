@@ -22,9 +22,9 @@ In mammals, methylation is mostly 5-methylcytosine (5mC) at CpG dinucleotides. A
 
 ### 1.2 Worked example: reading a bisulfite read
 
-{{< figure src="images/guide/g7_conversion.png" caption="**Figure 7.1.** What bisulfite or enzymatic conversion does to one strand. Methylated C (mC) is protected and still reads C; unmethylated C becomes U and then T after PCR. Comparing the read with the reference at each C gives the methylation call; a non-CpG C, expected to be unmethylated, measures the conversion rate. draw.io diagram." >}}
+{{< figure src="images/guide/g7_conversion.png" caption="**Fig. 7.1 | Reading methylation after bisulfite or enzymatic conversion.** One strand of the sequence ACGTTCGACATCG, with methylated cytosines (mC) at the first and third CpG. Conversion leaves mC unchanged and turns unmethylated C into U, which reads as T after PCR. Comparing the read with the reference at each C gives the call: C, methylated; T, unmethylated. The non-CpG C at position 9, expected to be unmethylated, measures the conversion rate. Bisulfite sequencing and EM-seq give the same read; they differ in chemistry and DNA damage, and neither distinguishes 5mC from 5hmC. Schematic." >}}
 
-Three consequences follow from Figure 7.1:
+Three consequences follow from Fig. 7.1:
 
 - The aligner must allow C/T mismatches (and G/A on the other strand), so it aligns to in-silico converted genomes (Bismark, bwa-meth). The reduced alphabet makes reads less unique.
 - A C/T SNP looks exactly like an unmethylated CpG. Known SNPs must be masked, and the masks depend on ancestry.
@@ -44,7 +44,7 @@ $$
 
 (The offset of 100 stabilises β when both intensities are low; the M-value computed from β itself is $\log_2(0.891/0.109) = 3.03$.)
 
-{{< figure src="images/guide/g7_beta_m.png" caption="**Figure 7.2.** Left: the logit transformation from β to M stretches values near 0 and 1, where β's variance is compressed. Right: β values across CpGs are bimodal, with islands near 0 and most other CpGs highly methylated. Simulated data." >}}
+{{< figure src="images/guide/g7_beta_m.png" caption="**Fig. 7.2 | β and M values.** **a**, The logit transformation *M* = log₂[β/(1 − β)] stretches values near 0 and 1, where the variance of β is compressed; the point marks the worked example (β = 0.891, *M* = 3.03). **b**, Distribution of β across 50,000 CpGs: bimodal, with CpG islands near 0 and most other CpGs highly methylated. Data in **b** are simulated." >}}
 
 β is the intuitive fraction methylated (0 to 1), but its variance shrinks near 0 and 1, so linear models behave better on M-values. Report β for interpretation and test on M ([Du et al. 2010](https://doi.org/10.1186/1471-2105-11-587)).
 
@@ -62,7 +62,7 @@ Real methods ([Houseman et al. 2012](https://doi.org/10.1186/1471-2105-13-86); E
 
 ## 2. Intermediate: workflows by platform
 
-{{< figure src="images/guide/g7_platforms.png" caption="**Figure 7.3.** Processing routes for the four main platforms and the shared downstream analyses. draw.io diagram." >}}
+{{< figure src="images/guide/g7_platforms.png" caption="**Fig. 7.3 | Processing routes for four methylation platforms.** EPIC v2 arrays (IDAT intensities; SeSAMe or minfi with pOOBAH detection and dye-bias correction; β and M values per probe); WGBS and EM-seq (Bismark or bwa-meth on in silico converted genomes; M-bias trimming; CpG calls from C/T counts); Oxford Nanopore (POD5 signal; Dorado with a modified-base model to modBAM; modkit pileup); and PacBio HiFi (polymerase kinetics in HiFi BAM; Jasmine for 5mC, 5hmC and 6mA; MethBat, which replaces pb-CpG-tools). All converge on differentially methylated regions, cell-type deconvolution, epigenetic clocks, mQTL mapping and epigenome-wide association studies. Schematic." >}}
 
 | Platform | Pipeline | QC |
 |---|---|---|

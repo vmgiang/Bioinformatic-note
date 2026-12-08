@@ -7,9 +7,9 @@ prev: /sc-spatial/09-downstream
 next: /sc-spatial/11-common-mistakes
 ---
 
-Spatial data inherit all the tools of scRNA-seq and add three new things: coordinates, images and boundaries. This section follows Figure 22: the upper part differs by platform (how to obtain clean measurement units with cell-type labels), the lower part is shared (spatially variable genes, tissue domains, neighbourhoods, cell–cell communication).
+Spatial data inherit all the tools of scRNA-seq and add three new things: coordinates, images and boundaries. This section follows Fig. 22: the upper part differs by platform (how to obtain clean measurement units with cell-type labels), the lower part is shared (spatially variable genes, tissue domains, neighbourhoods, cell–cell communication).
 
-{{< figure src="images/sc-spatial/spatial-pipeline.png" caption="**Figure 22.** Analysis workflows for three kinds of spatial data and the shared steps. draw.io diagram." >}}
+{{< figure src="images/sc-spatial/spatial-pipeline.png" caption="**Fig. 22 | Analysis workflows for three kinds of spatial data.** Visium (55-µm spots of several cells): Space Ranger alignment and tissue detection, spot quality control, normalisation and deconvolution with scRNA-seq. Visium HD (continuous 2-µm grid): Space Ranger v4 bins or segmented cells, choice of unit (8-µm bins or cells), quality control and label transfer. Xenium (coordinates of each transcript): onboard decoding and segmentation, quality control, optional resegmentation, normalisation, clustering and label transfer. Once units are clean and labelled, analyses are shared: spatially variable genes, spatial domains and niches, neighbourhoods and cell–cell communication, and comparison of conditions by pseudobulk per sample. Schematic." >}}
 
 ## 10.1 Data structures
 
@@ -60,7 +60,7 @@ with $w_{ij} = 1$ if $i$ and $j$ are neighbours on the spatial graph and 0 other
 >
 > The sum over the 12 edges is $\frac{8 + 4 - 6 + 3}{9} = 1$; counting both directions gives 2. So $I = \frac{9}{24} \times \frac{2}{2} = 0.375$, well above the value expected without structure, $-1/8 = -0.125$: the gene has positive spatial autocorrelation. Figure 23 shows three more patterns.
 
-{{< figure src="images/sc-spatial/moran.png" caption="**Figure 23.** Moran's I for four patterns on a grid, with edge-sharing neighbours. **a**, the worked example in the text. **b**, two blocks give a large positive I. **c**, a checkerboard gives I = −1. **d**, a random pattern gives I close to the expected value −1/(N−1). I computed with equation (6)." >}}
+{{< figure src="images/sc-spatial/moran.png" caption="**Fig. 23 | Moran's *I* for four spatial patterns.** Binary patterns on a grid with edge-sharing neighbours. **a**, The 3 × 3 worked example in the text (*I* = 0.375). **b**, Two blocks give a large positive *I* (0.600). **c**, A checkerboard gives *I* = −1. **d**, A random pattern gives *I* close to the expected value −1/(*N* − 1). *I* computed with equation (6)." >}}
 
 The significance of $I$ is usually assessed by permutation: shuffle the values across locations many times and see where the observed $I$ falls in the resulting distribution. Model-based methods go further. **SpatialDE** ([Svensson et al. 2018](https://doi.org/10.1038/nmeth.4636)) models a gene's expression with a Gaussian process, $y \sim \mathcal{N}(\mu \mathbf{1}, \sigma_s^2 K + \sigma_n^2 I)$, where $K$ is a kernel matrix computed from distances between locations; a gene is an SVG if the spatial component $\sigma_s^2$ is significantly non-zero. **SPARK** ([Sun et al. 2020](https://doi.org/10.1038/s41592-019-0701-7)) works directly on counts with several kernels; **SPARK-X** is a non-parametric version that scales to hundreds of thousands of locations; **nnSVG** ([Weber et al. 2023](https://doi.org/10.1038/s41467-023-39748-z)) uses nearest-neighbour Gaussian processes to keep the model while remaining scalable.
 
@@ -105,7 +105,7 @@ $$
 
 with $\mu_{kg}$ the profile of cell type $k$ learned from scRNA-seq, $\beta_{sk}$ the contribution of type $k$ at spot $s$ (the unknown), and $m_s$ a spot-specific scale factor. Figure 24 illustrates the idea.
 
-{{< figure src="images/sc-spatial/deconvolution.jpg" caption="**Figure 24.** Deconvolution: reference profiles from scRNA-seq (left), the mixed profile observed at a spot (middle), and the estimated cell-type proportions per spot (right). Created in BioRender." >}}
+{{< figure src="images/sc-spatial/deconvolution.jpg" caption="**Fig. 24 | Cell-type deconvolution of spatial spots.** **a**, Reference signatures (mean expression per cell type: T cell, B cell, fibroblast) from scRNA-seq. **b**, The expression observed at a spot is a mixture of the cells it covers, modelled as a weighted sum of the reference signatures. **c**, Estimated cell-type proportions per spot. Created in BioRender." >}}
 
 > [!NOTE] Worked example: deconvolution with two cell types and two genes
 >

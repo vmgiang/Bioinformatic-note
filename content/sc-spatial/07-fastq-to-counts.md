@@ -7,9 +7,9 @@ prev: /sc-spatial/06-other-platforms
 next: /sc-spatial/08-count-statistics
 ---
 
-The rest of the chapter presents the classical analysis in the order of a real analysis (Figure 18). This section covers the first row of the diagram: turning reads into a count matrix and removing every column that is not a single healthy cell. Errors here propagate into every later step, so it is worth going slowly and checking by eye.
+The rest of the chapter presents the classical analysis in the order of a real analysis (Fig. 18). This section covers the first row of the diagram: turning reads into a count matrix and removing every column that is not a single healthy cell. Errors here propagate into every later step, so it is worth going slowly and checking by eye.
 
-{{< figure src="images/sc-spatial/sc-pipeline.png" caption="**Figure 18.** The classical scRNA-seq workflow. Row 1 is Section 7; row 2 and Leiden clustering are Section 8 (integration is treated in Section 9.4); the rest of row 3 is Section 9. The order follows the published best-practice guides. draw.io diagram." >}}
+{{< figure src="images/sc-spatial/sc-pipeline.png" caption="**Fig. 18 | The classical scRNA-seq workflow.** (1) From reads to a clean matrix: alignment and UMI counting, cell calling, removal of ambient RNA and doublets, and cell filtering (Section 7). (2) A low-dimensional representation: normalisation, selection of highly variable genes, PCA, integration if there are batches, and a nearest-neighbour graph; together with Leiden clustering, this is Section 8 (integration is treated in Section 9.4). (3) Biological interpretation: UMAP visualisation, annotation, differential expression between conditions by pseudobulk per donor, differential abundance, and trajectory, gene-regulatory-network and cell–cell communication analyses (Section 9). The order follows published best-practice guides. Schematic." >}}
 
 Two ecosystems implement this workflow with the same logic: **Scanpy** ([Wolf et al. 2018](https://doi.org/10.1186/s13059-017-1382-0)) and the scverse family ([Virshup et al. 2023](https://doi.org/10.1038/s41587-023-01733-8)) in Python, and **Seurat** ([Hao et al. 2024](https://doi.org/10.1038/s41587-023-01767-y)) with Bioconductor ([Amezquita et al. 2020](https://doi.org/10.1038/s41592-019-0654-x)) in R. The best-practice reviews of Luecken and Theis ([Luecken & Theis 2019](https://doi.org/10.15252/msb.20188746)) and Heumos and colleagues ([Heumos et al. 2023](https://doi.org/10.1038/s41576-023-00586-w)) are the standard references for the defaults used below.
 
@@ -26,9 +26,9 @@ The matrix is stored in sparse form. Common formats are the MEX directory (`matr
 
 ## 7.2 Cell calling: which barcodes are cells?
 
-A droplet run produces hundreds of thousands of barcodes, most of them from empty droplets that contain only ambient RNA. The classical view is the **knee plot**: barcodes ranked by total UMIs in decreasing order on log–log axes (Figure 19). Cell-containing barcodes form a high plateau, empty droplets a low one, with a steep drop between.
+A droplet run produces hundreds of thousands of barcodes, most of them from empty droplets that contain only ambient RNA. The classical view is the **knee plot**: barcodes ranked by total UMIs in decreasing order on log–log axes (Fig. 19). Cell-containing barcodes form a high plateau, empty droplets a low one, with a steep drop between.
 
-{{< figure src="images/sc-spatial/knee.png" caption="**Figure 19.** Knee plot of a simulated droplet run (5,000 cell-containing barcodes, 80,000 empty droplets). In real data the identity of each barcode is unknown and has to be inferred." >}}
+{{< figure src="images/sc-spatial/knee.png" caption="**Fig. 19 | Knee plot of a droplet run.** Total UMIs per barcode against barcode rank on log–log axes for a simulated run with 5,000 cell-containing barcodes and 80,000 empty droplets that contain only ambient RNA. The sharp drop (the knee) separates the two populations; in real data the identity of each barcode is unknown and has to be inferred. Data are simulated." >}}
 
 A hard threshold at the "knee" misses small, RNA-poor cells (resting lymphocytes, platelets) whose total UMIs resemble those of empty droplets. **EmptyDrops** ([Lun et al. 2019](https://doi.org/10.1186/s13059-019-1662-y)) solves this with a test: estimate the ambient profile from barcodes with very low totals (certainly empty), then test whether each remaining barcode's gene profile differs significantly from ambient, with FDR control. A barcode with few UMIs but a composition clearly different from ambient is kept as a cell. Cell Ranger now uses a variant of this idea.
 

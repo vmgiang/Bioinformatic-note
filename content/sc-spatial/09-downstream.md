@@ -88,9 +88,9 @@ Evaluating integration requires two opposing groups of metrics: batch mixing and
 
 ## 9.5 Deep generative models: scVI and its family
 
-The classical pipeline makes separate choices for normalisation, batch correction and dimensionality reduction. **scVI** ([Lopez et al. 2018](https://doi.org/10.1038/s41592-018-0229-2)) replaces them with one probabilistic model, a variational autoencoder (VAE) ([Kingma & Welling 2013](https://doi.org/10.48550/arXiv.1312.6114)) whose likelihood is the negative binomial of Section [8.1]({{< relref "/sc-spatial/08-count-statistics.md#81-where-a-count-comes-from" >}}) (Figure 21).
+The classical pipeline makes separate choices for normalisation, batch correction and dimensionality reduction. **scVI** ([Lopez et al. 2018](https://doi.org/10.1038/s41592-018-0229-2)) replaces them with one probabilistic model, a variational autoencoder (VAE) ([Kingma & Welling 2013](https://doi.org/10.48550/arXiv.1312.6114)) whose likelihood is the negative binomial of Section [8.1]({{< relref "/sc-spatial/08-count-statistics.md#81-where-a-count-comes-from" >}}) (Fig. 21).
 
-{{< figure src="images/sc-spatial/scvi.png" caption="**Figure 21.** The scVI architecture. The encoder maps a cell's counts and batch to a distribution over a low-dimensional latent vector z; the decoder maps z and the batch to expression fractions ρ; counts are modelled as negative binomial with mean ℓ·ρ. Training maximises the evidence lower bound (ELBO). draw.io diagram." >}}
+{{< figure src="images/sc-spatial/scvi.png" caption="**Fig. 21 | The scVI model.** The encoder maps the count vector *x*<sub>*n*</sub> of cell *n* and its batch *s*<sub>*n*</sub> to a distribution over a low-dimensional latent vector *z* (10–30 dimensions). The decoder maps *z* and the batch to expression fractions ρ<sub>*n*</sub>, so *z* need not encode batch; counts are modelled as negative binomial (optionally zero-inflated) with mean ℓ<sub>*n*</sub>·ρ<sub>*ng*</sub>, where ℓ<sub>*n*</sub> is library size. Training maximises the evidence lower bound (ELBO). After training, *z* is used for integration, clustering and UMAP, and ρ for batch-corrected expression and differential expression. Schematic." >}}
 
 The generative model for cell $n$ and gene $g$ is
 

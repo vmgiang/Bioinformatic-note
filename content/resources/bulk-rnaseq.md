@@ -7,7 +7,7 @@ math: true
 
 Counting transcripts across samples and asking which genes change between conditions.
 
-{{< figure src="images/guide/g3_library.jpg" caption="**Figure 3.1.** Bulk RNA-seq library preparation. RNA is enriched for mRNA by poly(A) capture or by removing ribosomal RNA, fragmented, reverse-transcribed, made strand-specific with dUTP in the second strand, ligated to adapters, amplified and sequenced. Reads are then counted per gene. Created in BioRender." >}}
+{{< figure src="images/guide/g3_library.jpg" caption="**Fig. 3.1 | Bulk RNA-seq library preparation.** Total RNA is enriched for mRNA by poly(A) selection or depleted of ribosomal RNA, fragmented and reverse-transcribed; incorporating dUTP in the second strand preserves strand information. After adapter ligation, PCR amplification and sequencing, reads are aligned to a gene model and counted per gene and sample. Created in BioRender." >}}
 
 ## 1. Beginner
 
@@ -72,7 +72,7 @@ edgeR's TMM compares each sample with a reference sample through log-ratios $M_g
 
 ## 2. Intermediate: the standard workflow
 
-{{< figure src="images/guide/g3_workflow.png" caption="**Figure 3.2.** A standard bulk RNA-seq workflow. Alignment gives BAMs for quality control, splicing and variant work; pseudoalignment gives fast transcript-level quantification; both meet at the count matrix and the differential expression model. draw.io diagram." >}}
+{{< figure src="images/guide/g3_workflow.png" caption="**Fig. 3.2 | A standard bulk RNA-seq workflow.** After trimming and quality control (fastp, FastQC), reads are either aligned with STAR, giving BAM files for quality control (RSeQC, Qualimap) and for splicing, variant and allele-specific analyses, or quantified directly with Salmon. Transcript estimates are summarised to genes with tximport, modelled with DESeq2, edgeR or limma-voom, and followed by MA and volcano plots with shrunken fold changes and gene-set analysis. nf-core/rnaseq runs STAR and Salmon together and collects all quality control in one MultiQC report. Schematic." >}}
 
 | Step | Tools | Notes |
 |---|---|---|
@@ -98,7 +98,7 @@ Duplication is high in RNA-seq for a good reason (highly expressed genes); do no
 
 ### 2.2 Design
 
-{{< figure src="images/guide/g3_design.png" caption="**Figure 3.3.** A confounded design (left) cannot be rescued by analysis; a balanced design (right) lets the model estimate batch and condition separately. draw.io diagram." >}}
+{{< figure src="images/guide/g3_design.png" caption="**Fig. 3.3 | Batch must not coincide with condition.** **a**, A confounded design: all six control samples are in batch 1 and all six treated samples in batch 2, so batch and condition are the same variable and no model can separate them. **b**, A balanced design with three samples of each condition in each batch; a model of the form ~ batch + condition estimates both effects. Schematic." >}}
 
 **Replicates.** [Schurch et al. 2016](https://doi.org/10.1261/rna.053959.115) sequenced 48 replicates per condition in yeast and recommended at least six biological replicates per group, and at least twelve when changes of every size matter. Three replicates detect only large fold changes. Depth beyond 20–30 million reads per sample adds less than another replicate.
 
@@ -118,9 +118,9 @@ $$
 K_{gj} \sim \mathrm{NB}(\mu_{gj}, \alpha_g), \qquad \mu_{gj} = s_j\, q_{gj}, \qquad \log_2 q_{gj} = x_j^\top \beta_g, \qquad \mathrm{Var}(K_{gj}) = \mu_{gj} + \alpha_g \mu_{gj}^2 .
 $$
 
-{{< figure src="images/guide/g3_meanvar.png" caption="**Figure 3.4.** Left: simulated counts for 5,000 genes and 6 replicates; the variance grows faster than the mean, as the negative binomial predicts and Poisson does not. Right: per-gene dispersion estimates from 6 replicates scatter widely around the true trend; shrinking them towards the trend (here a simple empirical-Bayes weight on the log scale, illustrating the principle rather than DESeq2's exact estimator) removes most of the noise. Simulated data." >}}
+{{< figure src="images/guide/g3_meanvar.png" caption="**Fig. 3.4 | RNA-seq counts are overdispersed, and dispersion estimates benefit from shrinkage.** Simulated counts for 5,000 genes in 6 replicates. **a**, Per-gene variance against mean. The variance grows faster than the mean, as the negative binomial predicts (orange; variance = mean + α·mean²) and the Poisson does not (blue). **b**, Per-gene dispersion estimates (grey) scatter widely around the true trend (black); shrinking them towards the trend (orange) removes most of the noise. The shrinkage shown is a simple empirical-Bayes weight on the log scale that illustrates the principle; it is not the DESeq2 estimator. Data are simulated." >}}
 
-The dispersion $\alpha_g$ is the key quantity. With three to six replicates, a gene's own estimate is very noisy (Figure 3.4, right), so both tools **shrink** it towards a trend fitted across all genes. Shrinking dispersion is what makes small experiments usable at all. DESeq2 also shrinks log fold changes (apeglm), which gives better rankings than raw estimates, particularly for low counts.
+The dispersion $\alpha_g$ is the key quantity. With three to six replicates, a gene's own estimate is very noisy (Fig. 3.4b), so both tools **shrink** it towards a trend fitted across all genes. Shrinking dispersion is what makes small experiments usable at all. DESeq2 also shrinks log fold changes (apeglm), which gives better rankings than raw estimates, particularly for low counts.
 
 > **Worked example: a Wald test.** A gene has $\widehat{\mathrm{LFC}} = 1.2$ with standard error 0.35. Then $z = 1.2/0.35 = 3.43$ and $p = 2\Phi(-3.43) = 6 \times 10^{-4}$. Whether that survives depends on how many genes were tested (next section).
 
@@ -134,7 +134,7 @@ With 20,000 genes, 5% of them (1,000) would pass $p < 0.05$ by chance. The **Ben
 
 DESeq2 also applies **independent filtering**: genes with counts too low to ever reach significance are removed before the correction, which increases power without breaking FDR control.
 
-{{< figure src="images/guide/g3_ma_volcano.png" caption="**Figure 3.5.** MA and volcano plots for a simulated experiment (10,000 genes, 4 vs 4 samples, 10% truly changed). For illustration the test here is a Welch t-test on log₂ normalised counts with Benjamini–Hochberg correction; a negative binomial model with shrunken dispersions has more power at this sample size. Orange: FDR < 5%. Simulated data." >}}
+{{< figure src="images/guide/g3_ma_volcano.png" caption="**Fig. 3.5 | MA and volcano plots of a differential-expression test.** Simulated experiment with 10,000 genes, 4 versus 4 samples and 10% of genes truly changed. **a**, Log₂ fold change (M) against mean log₂ normalised count (A). **b**, −log₁₀*P* against log₂ fold change. Orange, false discovery rate < 5% (197 genes). For illustration, the test is a Welch *t*-test on log₂ normalised counts with Benjamini–Hochberg correction; a negative binomial model with shrunken dispersions has more power at this sample size. Data are simulated." >}}
 
 ### 3.3 Large population samples
 

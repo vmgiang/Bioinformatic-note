@@ -11,7 +11,7 @@ How chromosomes fold: compartments, domains and loops, from bulk and single-cell
 
 ### 1.1 What is measured
 
-{{< figure src="images/guide/g8_hic.jpg" caption="**Figure 8.1.** Left: the Hi-C protocol. Crosslinking freezes contacts; a restriction enzyme cuts; ends are filled in with biotin and ligated, so loci that were close in 3D are joined into chimeric fragments; biotin pull-down keeps the junctions for paired-end sequencing. Right: the levels of folding seen in the data, from chromosome territories through A/B compartments and TADs to CTCF–cohesin loops. BioRender figure (Free plan)." >}}
+{{< figure src="images/guide/g8_hic.jpg" caption="**Fig. 8.1 | Hi-C and the levels of genome folding.** **a**, Hi-C workflow. Formaldehyde crosslinking fixes contacts in the nucleus; restriction digestion cuts the chromatin; ends are filled in with biotin and joined by proximity ligation, so that loci close in 3D space form chimeric fragments; after shearing, streptavidin pull-down keeps the junctions for paired-end sequencing. **b**, Levels of organisation seen in the data: chromosome territories, A/B compartments, topologically associating domains (TADs) and chromatin loops anchored by CTCF and cohesin. Created in BioRender." >}}
 
 Hi-C ([Lieberman-Aiden et al. 2009](https://doi.org/10.1126/science.1181369)) turns 3D proximity into sequence. Each valid read pair says "these two loci were near each other in some cell"; a library is a population average over millions of cells. Variants:
 
@@ -56,7 +56,7 @@ Step 3. Recompute row sums (6.94, 9.07, 7.47) and repeat until they are equal. J
 
 ### 1.5 Worked example: distance decay P(s)
 
-{{< figure src="images/guide/g8_contact.png" caption="**Figure 8.2.** Left: a contact map with TADs (squares on the diagonal), loops (dots at TAD corners) and a weak compartment pattern. Right: mean contacts by genomic distance on log–log axes, with a slope −1 reference line. Simulated data (240 bins of 10 kb, Poisson counts)." >}}
+{{< figure src="images/guide/g8_contact.png" caption="**Fig. 8.2 | Contact frequency falls with genomic distance.** **a**, Contact map (log₁₀ counts) with TADs as squares on the diagonal, loops as dots at TAD corners and a weak compartment pattern. **b**, Mean contact frequency as a function of genomic distance, *P*(*s*), on log–log axes; dashed line, slope −1. Data are simulated (240 bins of 10 kb; Poisson counts)." >}}
 
 Contacts fall steeply with distance. If loci 50 kb apart have 200 contacts on average and loci 500 kb apart have 20,
 
@@ -66,7 +66,7 @@ $$
 
 A slope near −1 was the first evidence for a "fractal globule" model ([Lieberman-Aiden et al. 2009](https://doi.org/10.1126/science.1181369)); an unknotted equilibrium polymer predicts −1.5. In practice P(s) is a QC and a phenotype: mitotic chromosomes, cohesin loss and differentiation all change its shape.
 
-Because distance dominates every map, analyses use **observed/expected**: each balanced entry divided by the mean at its distance. In Figure 8.2 the TADs and loops only become obvious features against this expectation.
+Because distance dominates every map, analyses use **observed/expected**: each balanced entry divided by the mean at its distance. In Fig. 8.2a the TADs and loops only become obvious features against this expectation.
 
 ### 1.6 Worked example: compartments from the eigenvector
 
@@ -94,7 +94,7 @@ Aggregate peak analysis stacks the 21 × 21-pixel neighbourhoods of all called l
 
 ## 2. Intermediate: the workflow
 
-{{< figure src="images/guide/g8_workflow.png" caption="**Figure 8.3.** Processing from read pairs to features. Read ends are aligned separately because the two halves of a chimeric fragment come from different places; pairtools then classifies, deduplicates and filters pairs before binning. draw.io diagram." >}}
+{{< figure src="images/guide/g8_workflow.png" caption="**Fig. 8.3 | Hi-C processing from read pairs to features.** The two ends of each read pair are aligned separately because the halves of a chimeric fragment come from different loci; pairtools then parses, deduplicates and filters pairs before binning (.cool/.mcool) and balancing (ICE or KR). Observed/expected matrices are used to call compartments (eigenvector, 100 kb), TADs (insulation, Arrowhead) and loops (HiCCUPS, Mustache); the same contacts support SV detection, phasing and scaffolding. Quality control: valid pairs, cis/trans ratio, fraction of cis contacts > 20 kb and duplication rate; usable resolution follows sequencing depth. Schematic." >}}
 
 | Step | Tools | Notes |
 |---|---|---|

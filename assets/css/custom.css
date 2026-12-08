@@ -1,0 +1,10 @@
+/* Nature-style figure legends: left-aligned, compact, full text colour */
+.content figure figcaption,
+.content figure figcaption p {
+  text-align: left;
+  font-size: 0.875rem;
+  line-height: 1.5;
+  color: inherit;
+  margin-top: 0.5rem;
+}
+.content figure { margin: 1.75rem 0; }

@@ -7,7 +7,7 @@ math: true
 
 A telomere-to-telomere (T2T) assembly has no gaps. A pangenome stores many such assemblies in one graph. Together they replace the idea of a single linear reference, and they change variant calling, association and clinical interpretation.
 
-{{< figure src="images/guide/g2_reference.png" caption="**Figure 2.1.** Three ways to represent a chromosome. GRCh38 leaves the short arms of acrocentric chromosomes and other repeats as gaps and models the centromeres; T2T-CHM13 resolves every base; a pangenome graph stores several haplotypes as paths through shared and alternative nodes. Schematic, not to scale. draw.io diagram." >}}
+{{< figure src="images/guide/g2_reference.png" caption="**Fig. 2.1 | Three representations of a human chromosome.** GRCh38 (top) leaves the short arms of acrocentric chromosomes and other repeats as gaps (dark) and models centromeres rather than assembling them. T2T-CHM13 (middle) resolves every base, including telomeres (tel, green), the rDNA array on the acrocentric short arm (orange), centromeric satellites (cen, purple) and segmental duplications (SD, red). A pangenome graph (bottom) stores haplotypes H1–H3 as paths through shared and alternative nodes; the bubbles are an SNV (T or A) and an insertion carried only by H3. Schematic; not to scale." >}}
 
 ## 1. Beginner
 
@@ -61,13 +61,13 @@ $$
 
 A shift from 0.50 to 0.46 is small at one site, but it is systematic, and it adds up across thousands of sites.
 
-{{< figure src="images/guide/g2_refbias.png" caption="**Figure 2.2.** Simulated allele balance at 5,000 heterozygous sites (depth ≈ 30). Left: SNVs on a linear reference, 2% of ALT reads lost. Middle: sites next to an indel, 15% lost; the distribution shifts left and more sites fail a binomial test against 0.5. Right: a graph that contains the ALT haplotype, no loss. Simulated data." >}}
+{{< figure src="images/guide/g2_refbias.png" caption="**Fig. 2.2 | Reference bias in allele balance and its removal by a pangenome graph.** Fraction of reads supporting the alternative (ALT) allele at 5,000 simulated heterozygous sites (depth ≈ 30). **a**, SNVs aligned to a linear reference, with 2% of ALT reads lost. **b**, Sites next to an indel, with 15% of ALT reads lost; the distribution shifts below 0.5 and more sites fail a binomial test against 0.5. **c**, Alignment to a graph that contains the ALT haplotype, with no loss. Red line, mean; dotted line, 0.5. Insets give the mean and the fraction of sites with *P* < 0.05. Data are simulated." >}}
 
 Reference bias matters most for allele-specific expression, binding QTLs and low-depth genotype calls, where a test against 0.5 is the whole analysis.
 
 ## 2. Intermediate: building and using graphs
 
-{{< figure src="images/guide/g2_build.png" caption="**Figure 2.3.** The two main ways to build a human pangenome graph from phased assemblies. Minigraph-Cactus anchors on a reference and is used for read mapping; PGGB aligns everything to everything and favours no sequence. draw.io diagram." >}}
+{{< figure src="images/guide/g2_build.png" caption="**Fig. 2.3 | Two pipelines for building a human pangenome graph from phased assemblies.** Minigraph-Cactus (top) anchors on a reference: minigraph builds an SV-level graph, Cactus adds base-level alignment, and the graph is filtered by allele frequency or haplotype-sampled for read mapping with Giraffe. PGGB (bottom) aligns all assemblies to each other (wfmash), induces the graph (seqwish) and normalises it (smoothxg), favouring no sequence. In PGGB, the mapping identity (-p) must match haplotype divergence and the segment length (-s) sets the smallest homology found. Schematic." >}}
 
 | Tool | Role | Notes |
 |---|---|---|
@@ -93,7 +93,7 @@ Reference bias matters most for allele-specific expression, binding QTLs and low
 
 ### 2.1 Calling variants against a pangenome
 
-{{< figure src="images/guide/g2_calling.png" caption="**Figure 2.4.** Two routes from short reads to a call set that uses the pangenome: alignment with Giraffe followed by DeepVariant, and k-mer genotyping of known structural variants with PanGenie. draw.io diagram." >}}
+{{< figure src="images/guide/g2_calling.png" caption="**Fig. 2.4 | Two routes from short reads to pangenome-based variant calls.** Top, reads are mapped to a haplotype-sampled graph with vg Giraffe, projected onto a linear reference (CHM13 or GRCh38) with vg surject, and called with a pangenome-aware DeepVariant model. Bottom, *k*-mer counts of the sample are used by PanGenie to genotype structural variants known from the panel haplotypes. The two call sets are merged into one set of SNVs, indels and SVs. Schematic." >}}
 
 1. Map short reads with Giraffe to a haplotype-sampled graph.
 2. Project alignments onto a linear coordinate system (`vg surject`) for tools that need BAM.

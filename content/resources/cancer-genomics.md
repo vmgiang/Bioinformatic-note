@@ -11,7 +11,7 @@ Somatic variants, tumour purity and copy number, mutational signatures, clonal e
 
 ### 1.1 What is measured
 
-{{< figure src="images/guide/g9_overview.jpg" caption="**Figure 9.1.** Top left: a tumour biopsy is a mixture of tumour, stromal and immune cells (purity), and is sequenced with a matched normal so that inherited variants can be subtracted. Bottom: truncal mutations are in every tumour cell; subclonal ones mark later branches. Right: tumour DNA (red) is a small fraction of cell-free DNA in plasma. BioRender figure (Free plan), labels corrected." >}}
+{{< figure src="images/guide/g9_overview.jpg" caption="**Fig. 9.1 | Tumour–normal sequencing, clonal evolution and liquid biopsy.** **a**, A tumour biopsy mixes tumour, stromal and immune cells (purity) and is sequenced together with a matched normal blood sample; somatic mutations are specific to the tumour, whereas germline variants are inherited and present in both. **b**, Truncal mutations arise in the founding clone and are present in every tumour cell; subclonal mutations mark later branches. **c**, Circulating tumour DNA (ctDNA; red) is a small fraction of the cell-free DNA in plasma. Created in BioRender." >}}
 
 A **somatic** variant is present in tumour cells but absent from the person's normal tissue. Sequencing a tumour and a matched normal (usually blood) and subtracting is the standard design. Three numbers shape every somatic call:
 
@@ -35,7 +35,7 @@ $$
 
 An observed VAF of 0.15 at the same locus gives CCF = $0.15 \times 2.0 / 0.6 = 0.5$: the mutation is subclonal, present in half of the tumour cells.
 
-{{< figure src="images/guide/g9_vaf_sig.png" caption="**Figure 9.2.** Left: VAFs of 1,200 clonal and 600 subclonal (CCF 0.4) mutations in a diploid tumour at purity 0.6; the clonal peak sits at 0.30 and the subclonal one at 0.12. Right: a 96-channel substitution profile dominated by C>T at CpG contexts, the shape of the clock-like signature SBS1. Simulated data, not COSMIC." >}}
+{{< figure src="images/guide/g9_vaf_sig.png" caption="**Fig. 9.2 | Variant allele fractions and a mutational signature.** **a**, Variant allele fractions (VAF) of 1,200 clonal and 600 subclonal (cancer cell fraction 0.4) heterozygous mutations in a diploid tumour of purity 0.6; dashed lines, expected VAFs of 0.30 (clonal) and 0.12 (subclonal). **b**, 96-channel substitution profile dominated by C>T changes at CpG contexts, the shape of the clock-like signature SBS1. Data are simulated and are not taken from COSMIC." >}}
 
 The clonal peak also estimates purity: in a diploid region, $p = 2 \times \mathrm{VAF}_{\text{clonal}} = 0.6$. Copy-number callers do the same jointly across the genome.
 
@@ -69,7 +69,7 @@ $$
 M \approx S \cdot E,
 $$
 
-where $S$ holds the signatures (96 × k) and $E$ the exposures (k × tumours). Signatures point to causes: SBS1 cell-division clock (C>T at CpG, Figure 9.2), SBS4 tobacco, SBS7 ultraviolet light, SBS3 homologous-recombination deficiency, SBS22 aristolochic acid, which is widespread in liver cancers in Taiwan and elsewhere in Asia through herbal remedies ([Ng et al. 2017](https://doi.org/10.1126/scitranslmed.aan6446)).
+where $S$ holds the signatures (96 × k) and $E$ the exposures (k × tumours). Signatures point to causes: SBS1 cell-division clock (C>T at CpG; Fig. 9.2b), SBS4 tobacco, SBS7 ultraviolet light, SBS3 homologous-recombination deficiency, SBS22 aristolochic acid, which is widespread in liver cancers in Taiwan and elsewhere in Asia through herbal remedies ([Ng et al. 2017](https://doi.org/10.1126/scitranslmed.aan6446)).
 
 > **Worked example: fitting exposures.** Use three channels to keep the arithmetic small. Signature S1 = (0.7, 0.2, 0.1) and S2 = (0.1, 0.3, 0.6). A tumour has counts (40, 25, 35). Solving $40 = 0.7a + 0.1b$ and $35 = 0.1a + 0.6b$ gives $a = 50$, $b = 50$; the middle channel checks: $0.2 \times 50 + 0.3 \times 50 = 25$. With 96 channels and many signatures, the same problem is solved by non-negative least squares, and with too few mutations (under a few hundred) exposures become unstable: restrict the fit to signatures plausible for the tissue.
 
@@ -79,7 +79,7 @@ TMB is mutations per megabase of sequence examined. A panel covering 1.1 Mb with
 
 ## 2. Intermediate: the workflow
 
-{{< figure src="images/guide/g9_workflow.png" caption="**Figure 9.3.** A tumour–normal workflow. Alignment and preprocessing are shared; SNVs/indels, SVs and copy number are called separately and meet again in signatures, clonality and annotation, ending in clinical tiers. draw.io diagram." >}}
+{{< figure src="images/guide/g9_workflow.png" caption="**Fig. 9.3 | A tumour–normal analysis workflow.** Tumour and normal reads are aligned, deduplicated and recalibrated together (nf-core/sarek). SNVs and indels (Mutect2 with a panel of normals and a germline resource), structural variants (GRIDSS2, Manta) and copy number, purity and ploidy (ASCAT, FACETS, PURPLE) are called separately. They meet again in mutational signatures (SigProfiler; COSMIC v3.5), clonality (cancer cell fractions from VAF and copy number; PyClone-VI) and annotation (VEP), ending in clinical tiers (OncoKB, CIViC; AMP/ASCO/CAP). Schematic." >}}
 
 | Step | Tools | Notes |
 |---|---|---|

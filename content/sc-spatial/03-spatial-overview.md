@@ -11,7 +11,7 @@ Spatial transcriptomics answers the question that scRNA-seq leaves open: which c
 
 ## 3.1 Three families
 
-{{< figure src="images/sc-spatial/taxonomy.png" caption="**Figure 10.** The three families of spatial transcriptomics, representative platforms, and the property each family shares. Spot sizes and pitches follow vendor documentation and the original papers. draw.io diagram." >}}
+{{< figure src="images/sc-spatial/taxonomy.png" caption="**Fig. 10 | The three families of spatial transcriptomics.** Sequencing-based methods (spot or bead arrays, high-density grids, microfluidic barcoding) measure the whole transcriptome with no panel to choose, but their unit, a spot or bin, is not a cell. Imaging-based methods (direct hybridisation, padlock probes with rolling-circle amplification, whole-transcriptome imaging) give coordinates for each RNA molecule but are panel-bound, except CosMx WTx and Atera, and need cell segmentation. Region-of-interest methods (GeoMx DSP, laser capture microdissection) give one deep profile per region without cell-level resolution. Spot sizes and pitches follow vendor documentation and the original papers. Schematic." >}}
 
 **Sequencing-based (sST).** The slide is covered with oligos carrying a **spatial barcode**: each position on the slide has a barcode of known coordinates. RNA (or probes hybridised to RNA) from the tissue section is captured in place and tagged with the barcode of that position, and everything is then sequenced as an ordinary library. Coordinates are recovered by looking up the barcode. The great advantage is that the whole transcriptome is measured with no gene preselection. The drawback is that the measurement unit is set by the slide and does not follow cell boundaries: a Visium spot covers several cells, while a 2 µm square in Visium HD is a fragment of one cell.
 
@@ -25,7 +25,7 @@ Four quantities always trade off against each other: the number of genes measure
 
 A typical mammalian cell is about 10 µm across (lymphocytes are smaller, hepatocytes and neurons larger). Figure 11 draws three kinds of measurement on the same simulated tissue, to scale.
 
-{{< figure src="images/sc-spatial/scale-geometry.png" caption="**Figure 11.** Three ways of measuring the same simulated tissue of 10 µm cells of three types, drawn to scale. **a**, Visium spots of 55 µm diameter on a hexagonal lattice with 100 µm centre spacing; the red box is enlarged in b and c. **b**, the Visium HD grid: 2 µm squares (thin lines) and 8 µm bins (bold lines). **c**, Xenium-like data: single transcripts (dots, coloured by gene) inside cell boundaries. Cell and transcript positions are simulated; spot size, pitch and grid follow vendor specifications." >}}
+{{< figure src="images/sc-spatial/scale-geometry.png" caption="**Fig. 11 | Three spatial technologies measuring the same tissue, drawn to scale.** Simulated tissue of 10-µm cells of three types. **a**, Visium spots of 55 µm diameter on a hexagonal lattice with 100-µm centre spacing, over a 500 × 430 µm area; the red box is enlarged in **b** and **c**. **b**, The Visium HD grid of 2-µm squares (thin lines) and 8-µm bins (bold lines). **c**, Xenium-like data: single transcripts (dots, coloured by gene) inside cell boundaries. Cell and transcript positions are simulated; spot size, pitch and grid follow vendor specifications." >}}
 
 > [!NOTE] Worked example: how much of the tissue does Visium measure?
 >
@@ -52,4 +52,4 @@ Several practical points directly affect analysis.
 
 > [!WARNING] Caution: a slide is a batch
 >
-> Each slide and each instrument run is a batch. Putting all disease samples on slide A and all controls on slide B recreates exactly the confounded design of Figure 6. Spatial data add one more layer: position on the slide. Edge effects in the capture area, folded tissue and detached regions should be recorded at the bench so they can be excluded during analysis.
+> Each slide and each instrument run is a batch. Putting all disease samples on slide A and all controls on slide B recreates exactly the confounded design of Fig. 6. Spatial data add one more layer: position on the slide. Edge effects in the capture area, folded tissue and detached regions should be recorded at the bench so they can be excluded during analysis.

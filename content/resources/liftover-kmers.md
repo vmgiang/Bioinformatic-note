@@ -11,7 +11,7 @@ Moving coordinates between assemblies, and the k-mer methods that count, compare
 
 ### 1.1 How liftover works
 
-{{< figure src="images/guide/g11_chain.png" caption="**Figure 11.1.** A chain file as aligned blocks between two assemblies. Inside a block, liftover is an offset. A position in a gap has no target; a position in a duplicated block has several; sequence present only in the new build has no source at all. draw.io diagram." >}}
+{{< figure src="images/guide/g11_chain.png" caption="**Fig. 11.1 | How a chain file maps coordinates between assemblies.** Aligned blocks link the old build (top) to the new build (bottom). Inside a block, liftover adds a constant offset: position 3,000 in block 1 (1,000–4,999) maps to 4,300 (offset +1,300). A position in a gap (5,030) has no target; a position in a block duplicated in the new build (dup) has two targets and is ambiguous; sequence present only in the new build (ins) has no source position. Schematic." >}}
 
 A **chain file** lists aligned blocks between two assemblies: "positions 1,000–4,999 on build A correspond to 2,300–6,299 on build B", then a gap, then the next block. Liftover maps a position through the block that contains it, by adding that block's offset.
 
@@ -40,11 +40,11 @@ $$
 
 For $j = 0.5$ and $k = 21$: $2j/(1+j) = 0.667$, $\ln 0.667 = -0.405$, so $D = 0.405/21 = 0.019$, about 1.9% sequence divergence. The logic: a single substitution destroys up to $k$ k-mers, so a small divergence removes many shared k-mers.
 
-{{< figure src="images/guide/g11_kmer.png" caption="**Figure 11.2.** Left: a 21-mer count histogram from reads of a diploid genome at 30× k-mer coverage; error k-mers pile up at low counts (off the top of the scale), heterozygous k-mers peak near half coverage and homozygous ones at full coverage. Right: Mash distance against the Jaccard index for three values of k, with the worked example marked. Simulated data." >}}
+{{< figure src="images/guide/g11_kmer.png" caption="**Fig. 11.2 | *k*-mer spectra and Mash distance.** **a**, Count histogram of 21-mers from reads of a diploid genome at 30× *k*-mer coverage. Error *k*-mers accumulate at low counts (off scale), heterozygous *k*-mers peak near half coverage (15×), homozygous *k*-mers at full coverage (30×) and two-copy repeats near 60×. **b**, Mash distance *D* = −(1/*k*) ln[2*j*/(1 + *j*)] as a function of the Jaccard index *j* for *k* = 15, 21 and 31; the point marks the worked example (*j* = 0.5, *k* = 21, *D* = 1.9%). Data in **a** are simulated." >}}
 
 ### 1.4 Worked example: reading a k-mer spectrum
 
-In Figure 11.2 the homozygous peak sits at coverage 30 and the heterozygous peak at 15. From such a histogram GenomeScope reads off:
+In Fig. 11.2a the homozygous peak sits at coverage 30 and the heterozygous peak at 15. From such a histogram GenomeScope reads off:
 
 - **Genome size**: total k-mers in the reads, excluding the error peak, divided by the homozygous coverage. With $6 \times 10^{10}$ non-error k-mers and coverage 30, the estimate is $2 \times 10^9$ bases.
 - **Heterozygosity**: from the area of the heterozygous peak relative to the homozygous one.

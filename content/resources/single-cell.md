@@ -7,7 +7,7 @@ math: true
 
 The [single-cell and spatial theory chapter](../../sc-spatial/) covers instruments, count statistics and the analysis from FASTQ to annotated clusters. This chapter adds what it does not: multi-modal assays, pooled designs, statistics at the level of donors, the tool landscape with benchmarks, single-cell QTLs and foundation models.
 
-{{< figure src="images/guide/g4_assays.jpg" caption="**Figure 4.1.** Three multi-modal single-cell assays. 10x Multiome reads RNA and open chromatin from the same nucleus; CITE-seq reads RNA and surface proteins tagged by DNA-barcoded antibodies; Perturb-seq reads each cell's CRISPR guide together with its transcriptome. Created in BioRender." >}}
+{{< figure src="images/guide/g4_assays.jpg" caption="**Fig. 4.1 | Three multimodal single-cell assays.** **a**, 10x Multiome reads mRNA and open-chromatin fragments from the same nucleus in one droplet. **b**, CITE-seq reads mRNA together with surface proteins tagged by DNA-barcoded antibodies. **c**, Perturb-seq reads the CRISPR guide RNA of each cell together with its transcriptome, linking the perturbation to its knockdown effect. Created in BioRender." >}}
 
 ## 1. Beginner
 
@@ -35,7 +35,7 @@ Genotype demultiplexing is the natural entry point for anyone from population ge
 
 ### 1.3 Worked example: why pseudobulk
 
-{{< figure src="images/guide/g4_pseudobulk.png" caption="**Figure 4.2.** Pseudobulk: counts from all cells of one type in one sample are summed, giving one library per donor and condition; the test then has donors, not cells, as replicates. draw.io diagram." >}}
+{{< figure src="images/guide/g4_pseudobulk.png" caption="**Fig. 4.2 | Pseudobulk aggregation makes donors, not cells, the unit of replication.** Counts from all cells of one type in one sample (about 500 cells each) are summed, giving one library per donor and condition (3 donors × 2 conditions = 6 libraries), which are tested with DESeq2 or edgeR under a ~ donor + condition design. Testing 1,500 versus 1,500 cells instead treats cells as independent replicates and makes *P* values far too small. Schematic." >}}
 
 Three donors, two conditions, 500 T cells per sample: 3,000 cells.
 
@@ -43,7 +43,7 @@ Three donors, two conditions, 500 T cells per sample: 3,000 cells.
 
 *Right:* sum counts per donor and condition, giving 6 "bulk" libraries, and run DESeq2 or edgeR with donor as the unit of replication (paired design `~ donor + condition`). [Squair et al. 2021](https://doi.org/10.1038/s41467-021-25960-2) showed that methods treating cells as replicates flag hundreds of genes with no true change, and pseudobulk methods do not.
 
-{{< figure src="images/guide/g4_pseudobulk_null.png" caption="**Figure 4.3.** 1,000 simulated genes with no condition effect, but with donor and sample variation. Testing cells as replicates (Wilcoxon, 1,500 vs 1,500) calls 69% of genes at p < 0.05; a paired test on pseudobulk counts calls 5%, as it should. The dashed line is the flat histogram expected under the null. Simulated data." >}}
+{{< figure src="images/guide/g4_pseudobulk_null.png" caption="**Fig. 4.3 | Treating cells as replicates inflates false positives.** *P*-value distributions for 1,000 simulated genes with no effect of condition but with donor and sample variation. **a**, A Wilcoxon test with cells as replicates (1,500 versus 1,500 cells) calls 69% of genes at *P* < 0.05. **b**, A paired test on pseudobulk counts calls 5%, as expected under the null. Dashed lines, the uniform distribution expected under the null. Data are simulated." >}}
 
 ## 2. Intermediate: tool landscape
 
@@ -54,14 +54,14 @@ Three donors, two conditions, 500 T cells per sample: 3,000 cells.
 | Framework (R) | Seurat v5 ([Hao et al. 2023](https://doi.org/10.1038/s41587-023-01767-y)) | — |
 | Framework (Python) | Scanpy ([Wolf et al. 2018](https://doi.org/10.1186/s13059-017-1382-0)) | — |
 | Probabilistic models | scvi-tools ([Gayoso et al. 2022](https://doi.org/10.1038/s41587-021-01206-w)) | — |
-| Integration | See Figure 4.4 | scIB ([Luecken et al. 2022](https://doi.org/10.1038/s41592-021-01336-8)) |
+| Integration | See Fig. 4.4 | scIB ([Luecken et al. 2022](https://doi.org/10.1038/s41592-021-01336-8)) |
 | Differential expression | Pseudobulk + DESeq2/edgeR | [Squair et al. 2021](https://doi.org/10.1038/s41467-021-25960-2) |
 | Differential abundance | propeller ([Phipson et al. 2022](https://doi.org/10.1093/bioinformatics/btac582)), Milo ([Dann et al. 2022](https://doi.org/10.1038/s41587-021-01033-z)) | — |
 | Preprocessing pipeline | nf-core/scrnaseq (Cell Ranger, STARsolo, alevin-fry, kallisto\|bustools) | — |
 
 The best single reference is [Heumos et al. 2023](https://doi.org/10.1038/s41576-023-00586-w), *Best practices for single-cell analysis across modalities*. It recommends data-driven QC thresholds (cells more than about five median absolute deviations from the median) rather than fixed cut-offs that do not transfer between tissues.
 
-{{< figure src="images/guide/g4_integration.png" caption="**Figure 4.4.** Choosing an integration method by the problem. In the scIB benchmark, scANVI, Scanorama and scVI did best on complex integration tasks; for simple ones, faster linear methods suffice. Always check both batch mixing and conservation of biological variation. draw.io diagram." >}}
+{{< figure src="images/guide/g4_integration.png" caption="**Fig. 4.4 | Choosing an integration method by the problem.** Few batches with similar cell types (Harmony, Seurat RPCA); atlases with many studies and nested batches (scVI, or scANVI when labels exist); mapping new data onto an existing reference (scArches, scANVI query mapping); and two modalities per cell (WNN, MultiVI, totalVI, MOFA+). In the scIB benchmark, scANVI, Scanorama and scVI performed best on complex integration tasks. Every result should be checked for both batch mixing and conservation of biological variation, because over-correction erases real differences. Schematic." >}}
 
 **Differential abundance.** A change in the proportion of a cell type between conditions is not a change in expression and needs its own test. Cell-type proportions are compositional (they sum to one), so a rise in one type forces others to fall. propeller tests proportions with a linear model on transformed fractions; Milo tests abundance in overlapping neighbourhoods of the k-nearest-neighbour graph, without requiring clusters.
 

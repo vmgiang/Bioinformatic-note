@@ -7,7 +7,7 @@ math: true
 
 Where the genome is open, and therefore where transcription factors can bind.
 
-{{< figure src="images/guide/g5_atac.jpg" caption="**Figure 5.1.** ATAC-seq principle. Tn5 transposase loaded with sequencing adapters inserts into nucleosome-free DNA at promoters and enhancers; the tagged fragments are sequenced and pile up as peaks over open regions. Created in BioRender." >}}
+{{< figure src="images/guide/g5_atac.jpg" caption="**Fig. 5.1 | Principle of ATAC-seq.** Tn5 transposase loaded with sequencing adapters inserts preferentially into nucleosome-free DNA at transcription-factor-bound promoters and enhancers. The tagged fragments are sequenced and mapped back to the genome, where they pile up as peaks over open regions. Created in BioRender." >}}
 
 ## 1. Beginner
 
@@ -38,7 +38,7 @@ $$
 \text{FRiP} = 6 / 20 = 0.30 .
 $$
 
-{{< figure src="images/guide/g5_qc.png" caption="**Figure 5.2.** The two QC signatures of a good ATAC library. Left: fragment lengths show a nucleosome-free peak and a ladder at one, two and three nucleosomes. Right: insertions are enriched about tenfold at transcription start sites relative to the flanks. Simulated data." >}}
+{{< figure src="images/guide/g5_qc.png" caption="**Fig. 5.2 | Quality-control signatures of a good ATAC-seq library.** **a**, Fragment-length distribution with a nucleosome-free peak and a ladder at one, two and three nucleosomes. **b**, Tn5 insertions around transcription start sites (TSS), normalised to the flanks; the TSS enrichment score is about 9. Dashed line, background. Data are simulated." >}}
 
 | Metric | ENCODE guidance (GRCh38) | A low value suggests |
 |---|---|---|
@@ -52,7 +52,7 @@ The TSS cut-offs depend on the annotation used, so compare like with like.
 
 ## 2. Intermediate: the workflow
 
-{{< figure src="images/guide/g5_workflow.png" caption="**Figure 5.3.** Bulk and single-cell ATAC-seq workflows. The bulk route ends in reproducible peaks and differential accessibility; the single-cell route builds a cell × region matrix, reduces it with latent semantic indexing or spectral embedding, and adds motif and peak–gene analyses. draw.io diagram." >}}
+{{< figure src="images/guide/g5_workflow.png" caption="**Fig. 5.3 | Bulk and single-cell ATAC-seq workflows.** Top, bulk: trimming and alignment (Bowtie2); removal of mitochondrial reads, duplicates and blacklisted regions; Tn5 shift correction (+4/−5); peak calling (MACS3); reproducible peaks (IDR or consensus) and differential accessibility (DiffBind). Bottom, single cell: fragment files; cell quality control (TSS enrichment, fragments per cell, FRiP); a cell × tile or peak matrix; latent semantic indexing (TF-IDF and SVD) or spectral embedding; clustering with chromVAR motif deviations; and peak–gene links, including from multiome data. Tools: nf-core/atacseq (bulk); ArchR, Signac and SnapATAC2 (single cell). Schematic." >}}
 
 | Step | Tools | Notes |
 |---|---|---|
@@ -105,7 +105,7 @@ Sequence-to-function models predict accessibility or binding from DNA sequence a
 
 ## 5. Bridge to statistical genetics
 
-{{< figure src="images/guide/g5_caqtl.png" caption="**Figure 5.4.** The chain from a non-coding variant to a trait. Each link can be measured as a QTL; colocalisation tests whether two links share one causal variant. draw.io diagram." >}}
+{{< figure src="images/guide/g5_caqtl.png" caption="**Fig. 5.4 | From a non-coding variant to a trait.** A variant may change transcription-factor binding, then accessibility (caQTL), then expression (eQTL) and finally the trait (GWAS). Each link can be measured as a quantitative trait locus, but any one may be invisible in the available data; a caQTL active only in a rare cell type may never reach bulk expression. Colocalisation tests whether two of these signals share one causal variant. Schematic." >}}
 
 **Chromatin accessibility QTLs (caQTLs)** often explain GWAS loci that eQTLs miss, because a variant can change accessibility in a cell type or state that bulk expression data do not capture. In peripheral blood cells, [Mu et al. 2025](https://doi.org/10.1016/j.xgen.2025.101061) found that adding caQTLs to eQTLs substantially increased the fraction of GWAS loci with a colocalising molecular trait. Allelic imbalance of reads at heterozygous sites in a peak gives caQTL evidence from even a few individuals, provided reference bias is controlled (see [pangenomes](../t2t-pangenome/#14-worked-example-reference-bias)).
 

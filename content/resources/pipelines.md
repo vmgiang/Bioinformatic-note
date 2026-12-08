@@ -11,7 +11,7 @@ Turning scripts into reproducible, resumable, scalable workflows.
 
 ### 1.1 What a workflow manager does
 
-{{< figure src="images/guide/g12_dag.png" caption="**Figure 12.1.** A per-sample workflow as a directed acyclic graph. Each box is a task with declared inputs, outputs and a container; the three samples run in parallel, joint genotyping waits for all of them, and the same code runs on a laptop, a cluster or a cloud batch service by changing only the profile. draw.io diagram." >}}
+{{< figure src="images/guide/g12_dag.png" caption="**Fig. 12.1 | A per-sample workflow as a directed acyclic graph.** Each box is a task with declared inputs, outputs and a container. Trimming (FASTP), alignment and gVCF calling run in parallel for the three samples; joint genotyping waits for all of them, and MultiQC collects quality control from every step (dashed arrow). The same code runs on a laptop, an HPC scheduler (Slurm, PBS), a cloud batch service (AWS, Google or Azure Batch) or Kubernetes by changing only the profile, and -resume skips tasks whose inputs have not changed. Schematic." >}}
 
 A workflow manager turns a set of commands into a **directed acyclic graph** (DAG) of tasks. Each task declares its inputs, outputs and software environment (a container). The manager then
 
@@ -89,7 +89,7 @@ A comparison of the main managers: [Wratten et al. 2021](https://doi.org/10.1038
 
 ### 2.1 How nf-core is organised
 
-{{< figure src="images/guide/g12_nfcore.png" caption="**Figure 12.2.** The nf-core structure: a pipeline composes subworkflows, which compose modules. A module wraps one tool with one container, a meta.yml and its own tests, and is shared across pipelines through nf-core/modules. draw.io diagram." >}}
+{{< figure src="images/guide/g12_nfcore.png" caption="**Fig. 12.2 | Structure of an nf-core pipeline.** A pipeline (for example, nf-core/rnaseq, with main.nf, nextflow.config, nextflow_schema.json and conf/test.config) composes subworkflows, which compose modules. Each module wraps one tool with one container, a meta.yml and nf-test snapshot tests, and is shared across pipelines through nf-core/modules. Schematic." >}}
 
 This structure is why installing a module (`nf-core modules install fastp`) gives a tested, containerised step rather than a snippet to adapt, and why a bug fixed in a module propagates to every pipeline that uses it.
 
