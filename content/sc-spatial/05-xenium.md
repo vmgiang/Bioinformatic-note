@@ -11,7 +11,7 @@ Xenium is the imaging platform of 10x Genomics. Instead of extracting RNA from t
 
 ## 5.1 Chemistry: padlock probes, RCA and cyclic decoding
 
-{{< figure src="images/sc-spatial/xenium.jpg" caption="**Figure 13.** The Xenium workflow from tissue section to cell × gene matrix. Created in BioRender; steps after Janesick et al. and 10x documentation." >}}
+{{< figure src="images/sc-spatial/xenium.jpg" caption="**Figure 13.** The Xenium workflow from tissue section to cell × gene matrix. The 15 imaging rounds shown are those reported for the v1 chemistry; other panels may use a different number. Created in BioRender; steps after Janesick et al. and 10x documentation." >}}
 
 Figure 13 summarises seven steps. Four ideas need to be understood in detail.
 
@@ -72,7 +72,7 @@ To turn the transcript table into a cell × gene matrix, each transcript must be
 
 In the first versions, boundaries were derived from nuclei: nuclei were segmented on the DAPI channel and expanded by a fixed distance or until they touched a neighbour. The Multimodal Cell Segmentation kit adds staining channels and uses them in the priority order of Figure 14: a membrane signal (antibodies against ATP1A1, E-cadherin and CD45) where available; otherwise an interior signal (18S rRNA); and only as a last resort a 5 µm nuclear expansion ([10x Genomics: Xenium segmentation](https://www.10xgenomics.com/support/software/xenium-onboard-analysis/latest/algorithms-overview/segmentation)).
 
-{{< figure src="images/sc-spatial/xenium-segmentation.png" caption="**Figure 14.** Priority order of multimodal cell segmentation on Xenium and the typical error to check for. After the 10x algorithm description. draw.io diagram." >}}
+{{< figure src="images/sc-spatial/xenium-segmentation.png" caption="**Figure 14.** Simplified order of the information used to segment cells on Xenium, and the typical error to check for. The default nuclear expansion is 5 µm (15 µm in versions before XOA 2.0); see the 10x algorithm description for the exact rules. draw.io diagram." >}}
 
 Segmentation is the largest source of error in imaging data. Boundaries that are too wide pull in transcripts of neighbouring cells; boundaries that are too narrow miss cytoplasmic transcripts. A section is a 2D cut through 3D tissue, so two cells stacked along $z$ can be called one. Typical symptoms in the data are "cells" that co-express mutually exclusive markers and "hybrid" clusters lying exactly at the boundary between two tissue regions. When in doubt, segmentation can be rerun with Xenium Ranger (`resegment`) or replaced by the output of external tools such as Cellpose, Baysor or ProSeg (`import-segmentation`); these methods are discussed in Section [10.3]({{< relref "/sc-spatial/10-spatial-analysis.md#103-cell-segmentation" >}}).
 

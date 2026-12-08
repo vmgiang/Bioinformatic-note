@@ -9,7 +9,7 @@ next: /sc-spatial/08-count-statistics
 
 The rest of the chapter presents the classical analysis in the order of a real analysis (Figure 18). This section covers the first row of the diagram: turning reads into a count matrix and removing every column that is not a single healthy cell. Errors here propagate into every later step, so it is worth going slowly and checking by eye.
 
-{{< figure src="images/sc-spatial/sc-pipeline.png" caption="**Figure 18.** The classical scRNA-seq workflow. Row 1 is Section 7, row 2 is Section 8, row 3 is Section 9. The order follows the published best-practice guides. draw.io diagram." >}}
+{{< figure src="images/sc-spatial/sc-pipeline.png" caption="**Figure 18.** The classical scRNA-seq workflow. Row 1 is Section 7; row 2 and Leiden clustering are Section 8 (integration is treated in Section 9.4); the rest of row 3 is Section 9. The order follows the published best-practice guides. draw.io diagram." >}}
 
 Two ecosystems implement this workflow with the same logic: **Scanpy** ([Wolf et al. 2018](https://doi.org/10.1186/s13059-017-1382-0)) and the scverse family ([Virshup et al. 2023](https://doi.org/10.1038/s41587-023-01733-8)) in Python, and **Seurat** ([Hao et al. 2024](https://doi.org/10.1038/s41587-023-01767-y)) with Bioconductor ([Amezquita et al. 2020](https://doi.org/10.1038/s41592-019-0654-x)) in R. The best-practice reviews of Luecken and Theis ([Luecken & Theis 2019](https://doi.org/10.15252/msb.20188746)) and Heumos and colleagues ([Heumos et al. 2023](https://doi.org/10.1038/s41576-023-00586-w)) are the standard references for the defaults used below.
 

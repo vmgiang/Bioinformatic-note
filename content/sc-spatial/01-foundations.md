@@ -66,7 +66,7 @@ The same cell can be measured at several molecular layers (Figure 3). Some assay
 
 Figure 4 places the key technologies on a timeline. Three periods stand out.
 
-{{< figure src="images/sc-spatial/timeline.png" caption="**Figure 4.** Milestones in single-cell and spatial transcriptomics, 2009–2026. Dates follow the original papers cited in this section and vendor documentation. draw.io diagram." >}}
+{{< figure src="images/sc-spatial/timeline.png" caption="**Figure 4.** Milestones in single-cell and spatial transcriptomics, 2009–2026. Each year is that of first publication (paper or preprint, online date) or commercial launch; some items are covered later in the chapter or given only for context. draw.io diagram." >}}
 
 **Birth of scRNA-seq (2009–2014).** Tang and colleagues sequenced the transcriptome of a single mouse blastomere in 2009 ([Tang et al. 2009](https://doi.org/10.1038/nmeth.1315)). Plate-based protocols such as Smart-seq2 ([Picelli et al. 2013](https://doi.org/10.1038/nmeth.2639)) and CEL-seq ([Hashimshony et al. 2012](https://doi.org/10.1016/j.celrep.2012.08.003)) made the method reproducible, and MARS-seq ([Jaitin et al. 2014](https://doi.org/10.1126/science.1247651)) began to scale it. In parallel, in situ sequencing with padlock probes and rolling circle amplification ([Ke et al. 2013](https://doi.org/10.1038/nmeth.2563)) laid the chemical foundation that Xenium uses today.
 
