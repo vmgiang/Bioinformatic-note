@@ -1,0 +1,21 @@
+---
+title: "4. Future directions (2024–2026)"
+linkTitle: "Future directions"
+weight: 4
+math: true
+---
+
+## 4.1 Research directions
+
+- **Versioned, ancestry-aware allele tables.** Dynamic nomenclature already changes calls ([van der Maas et al. 2025](https://doi.org/10.3389/fphar.2025.1584658)); tools that carry the PharmVar version and confidence scores are an open need.
+- **Long-read-first PGx.** Results above suggest long reads resolve phasing and structure in one assay, but calling software and population reference data are still maturing ([Samarasinghe et al. 2025](https://doi.org/10.1002/cpt.70115)).
+- **Imputation of star alleles.** Using a population-matched panel to recover pharmacogene haplotypes from array data, with structural alleles handled by dedicated assays. VN1K provides a Vietnamese imputation panel ([Tran et al. 2026](https://doi.org/10.1038/s41467-026-75375-0)); no verified study testing it for star-allele recovery was found (December 2026).
+- **Population-specific function.** Novel alleles found in Asian cohorts (14 candidate *CYP2D6* alleles in SG10K_Health, Maulana et al. 2024) have no assigned function; functional assays and drug-level data are needed. Even established values change: the CYP2D6 \*10 activity value was lowered from 0.5 to 0.25 by consensus (Caudle et al. 2020).
+- **Randomised evidence outside Europe.** PREPARE enrolled almost entirely European, Mediterranean and Middle Eastern participants; a trial in East or Southeast Asia is missing.
+
+## 4.2 Applications
+
+- **Clinical implementation.** A pre-emptive panel for drugs with strong guideline support (clopidogrel, thiopurines, fluoropyrimidines, statins, carbamazepine, allopurinol), reported with the diplotype and the guideline version. See also the DPYD implementation guide ([Ho et al. 2025](https://doi.org/10.1002/cpt.3567)).
+- **Vietnam: frequencies.** A targeted sequencing study of 100 pharmacogenes in 100 healthy Kinh people found 689 variants, 59 novel (8.6%), and Kinh frequencies close to East Asians and far from Africans, with significant differences at *NAT2*, *ABCG2*, *SLCO1B1* rs2306283 and *UGT1A1* ([Hang et al. 2025](https://doi.org/10.2147/pgpm.s520685)). A systematic review and meta-analysis of 46 datasets covering 108 variant representations across 25 pharmacogenes reported *CYP2C19*\*2 27.90%, \*3 5.74%, *VKORC1* −1639A 89.91% and *SLCO1B1* c.388A>G 75.95%, and concluded that Vietnamese frequencies are "East Asian-adjacent but not interchangeable with a generic East Asian reference": 18 of 20 variants in the principal comparison were within 5 percentage points of EAS, with larger differences for *ABCB1* 3435C>T (−19.9 points) and *CYP3A5*\*3 (−7.2 points) ([Hoang et al. 2026](https://doi.org/10.3389/fphar.2026.1921144)). Note that *SLCO1B1* c.388A>G is the common \*1b variant, not the risk-associated c.521T>C.
+- **Vietnam: clinical studies.** *NUDT15* variants were found in about one-quarter (24.5%) of 102 Vietnamese children with acute lymphoblastic leukaemia; 68% of intermediate metabolisers had early neutropenia against 18.2% of normal metabolisers, and c.415C>T carriage had an odds ratio of 12 (95% CI 3.5–41.7) ([Nguyen et al. 2023b](https://doi.org/10.1016/j.xhgg.2023.100183)). In 113 Vietnamese patients with ACS undergoing PCI, *CYP2C19* poor-metaboliser status predicted 30-day major adverse cardiovascular events ([Nguyễn Duy et al. 2025](https://doi.org/10.2174/011871529x384209250812065418)). In a prospective Ho Chi Minh City study of allopurinol, HLA-B\*58:01 carriage had an odds ratio of 147 (95% CI 45–746) for SCARs against 395 tolerant controls, with an allele frequency of 7.3% in controls ([Do et al. 2020](https://doi.org/10.1186/s13075-020-02273-1)); the Kinh cord blood HLA-B\*58:01 frequency was 7.65% (Que et al. 2022).
+- **Vietnam: reference data.** VN1K (1,011 unrelated Vietnamese, high-depth WGS, a pangenome graph and an imputation panel) lists drug-response genes among those with frequency differences from other populations ([Tran et al. 2026](https://doi.org/10.1038/s41467-026-75375-0)); see also [Chapter 1, Asian and Vietnamese reference data](../../genetic-variation/3-advanced/#38-asian-and-vietnamese-reference-data). No verified Vietnamese randomised trial of pre-emptive PGx testing was found (December 2026).
