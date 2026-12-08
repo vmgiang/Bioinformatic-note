@@ -1,33 +1,53 @@
 ---
-title: "Learning material and community lists"
-weight: 4
+title: "13. Learning paths and running a core"
+linkTitle: "13. Learning paths"
+weight: 13
 ---
 
-## Curated lists
+A curriculum from the command line to fine-mapping, the curated lists worth following, and what is known about running a bioinformatics core.
 
-- [Awesome-Bioinformatics](https://github.com/danielecook/Awesome-Bioinformatics) (very active, last commit December 2026)
-- [awesome-single-cell](https://github.com/seandavi/awesome-single-cell) (very active)
-- [awesome-bioinformatics-education](https://github.com/lskatz/awesome-bioinformatics-education) (active, November 2026)
-- [Genome Coordinate Cheat Sheet](http://alternateallele.blogspot.com/2012/03/genome-coordinate-cheat-sheet.html): 0-based versus 1-based, half-open intervals. Short and still correct.
-- [bio.tools](https://bio.tools/) is the registry described by [Ison et al., NAR 2016](https://doi.org/10.1093/nar/gkv1116).
+## 1. A curriculum, beginner to advanced
 
-## Courses with maintained material
+| Stage | What to learn | Material |
+|---|---|---|
+| 1. Tools | Unix shell, Git, Python or R, reproducible environments | Software Carpentry ([Wilson et al. 2014](https://doi.org/10.1371/journal.pbio.1001745)); Rosalind problems |
+| 2. Statistics | Distributions, testing and multiple testing, linear and generalised linear models, mixed models, Bayesian basics | *Modern Statistics for Modern Biology* (Holmes and Huber, free online); the worked examples in each chapter here |
+| 3. One assay end to end | Pick the data type you work with and follow its chapter in this guide | Galaxy Training Network ([Hiltemann et al. 2023](https://doi.org/10.1371/journal.pcbi.1010752)); OSCA for single cell ([Amezquita et al. 2020](https://doi.org/10.1038/s41592-019-0654-x)); [Heumos et al. 2023](https://doi.org/10.1038/s41576-023-00586-w) |
+| 4. Statistical genetics | GWAS QC, association, LD, imputation, fine-mapping, PGS | GWAS tutorial ([Marees et al. 2018](https://doi.org/10.1002/mpr.1608)); QC protocol ([Anderson et al. 2010](https://doi.org/10.1038/nprot.2010.116)); [chapter 1](../genetic-variation/) |
+| 5. Engineering | Workflow managers, containers, cloud, distributed computing | Nextflow training (updated for strict syntax), nf-core bytesize talks, Hail tutorials; [chapter 12](../pipelines/) |
 
-- [SIB training collection](https://github.com/sib-swiss/training-collection): Swiss Institute of Bioinformatics, updated continuously.
-- [Caltech BE/CS/Bi 183, 2023](https://github.com/pachterlab/BI-BE-CS-183-2023): introductory computational biology.
-- [Harvard Informatics, learning bioinformatics at home](https://github.com/harvardinformatics/learning-bioinformatics-at-home): last commit January 2025.
-- [OSSU bioinformatics](https://github.com/ossu/bioinformatics): a self-study path of links; last commit April 2024.
-- [Schatz lab biomedical research 2021](https://github.com/schatzlab/biomedicalresearch2021): static since 2021, still fine for fundamentals.
+A rule that saves time at every stage: reproduce one published figure from its public data before building your own analysis.
 
-The DIYtranscriptomics repository linked in the older notes no longer resolves under its old address.
+## 2. Curated lists
 
-## Running a bioinformatics core
+| List | Status (December 2026) |
+|---|---|
+| [Awesome-Bioinformatics](https://github.com/danielecook/Awesome-Bioinformatics) | Very active |
+| [awesome-single-cell](https://github.com/seandavi/awesome-single-cell) | Very active |
+| [awesome-bioinformatics-education](https://github.com/lskatz/awesome-bioinformatics-education) | Active |
+| [SIB training collection](https://github.com/sib-swiss/training-collection) | Updated continuously |
+| [Caltech BE/CS/Bi 183, 2023](https://github.com/pachterlab/BI-BE-CS-183-2023) | Static course, current methods |
+| [Harvard Informatics: learning bioinformatics at home](https://github.com/harvardinformatics/learning-bioinformatics-at-home) | Last commit January 2025 |
+| [OSSU bioinformatics](https://github.com/ossu/bioinformatics) | Last commit April 2024 |
+| [bio.tools registry](https://bio.tools/) ([Ison et al. 2016](https://doi.org/10.1093/nar/gkv1116)) | Tool registry |
+| [Genome coordinate cheat sheet](http://alternateallele.blogspot.com/2012/03/genome-coordinate-cheat-sheet.html) | Old but correct: 0-based versus 1-based coordinates |
 
-Four short papers give a compact picture of how cores are organised and what goes wrong:
+Dozmorov's own topic repositories ([Bioinformatics_notes](https://github.com/mdozmorov/Bioinformatics_notes) and the RNA-seq, scRNA-seq, ChIP-seq, methylation, scATAC-seq, SNP, Hi-C and cancer notes it links to) remain the largest single link collection on these topics.
 
-- [Lewitter and Rebhan, PLoS Comput Biol 2009](https://doi.org/10.1371/journal.pcbi.1000368), on building a core team.
-- [Richter and Sexton, PLoS Comput Biol 2009](https://doi.org/10.1371/journal.pcbi.1000369), on managing next-generation sequence data.
-- [Lewitter et al., PLoS Comput Biol 2009](https://doi.org/10.1371/journal.pcbi.1000372), on centralising resources.
-- [Dragon et al., J Biomol Tech 2020](https://doi.org/10.7171/jbt.20-3102-005), a survey of the challenges facing data-analysis facilities.
+## 3. Running a bioinformatics core
 
-The community wiki [bioinfo-core.org](http://www.bioinfo-core.org) is live (last edited July 2026).
+Four short papers cover most of what is written on the subject:
+
+- [Lewitter and Rebhan 2009](https://doi.org/10.1371/journal.pcbi.1000368): building the team.
+- [Richter and Sexton 2009](https://doi.org/10.1371/journal.pcbi.1000369): managing sequencing data.
+- [Lewitter et al. 2009](https://doi.org/10.1371/journal.pcbi.1000372): the case for centralised resources.
+- [Dragon et al. 2020](https://doi.org/10.7171/jbt.20-3102-005): a survey of the challenges cores face.
+
+In practice, a core that works has:
+
+1. A project intake form that records the design, replicate numbers and batch layout **before** samples are sequenced.
+2. Standard pipelines (usually nf-core) with locked versions, run the same way for every project.
+3. A reporting template: MultiQC plus a methods paragraph generated from the pipeline's software versions.
+4. Cost recovery and a clear policy on authorship versus service.
+
+The [bioinfo-core.org](http://www.bioinfo-core.org) community wiki and the ABRF and ISCB core-facility groups are the peer networks.

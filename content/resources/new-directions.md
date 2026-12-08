@@ -1,38 +1,43 @@
 ---
 title: "New directions, 2024 to 2026"
-weight: 5
+linkTitle: "New directions"
+weight: 14
 ---
 
-Items below were found by searching OpenAlex on 8 December 2026. Peer-reviewed papers and preprints are labelled. I read titles and abstracts for most of these, not full texts, so treat the one-line summaries as pointers.
+The trends that cut across the chapters, with pointers to where each is treated in detail. Preprints are marked.
 
-## Population-scale long-read variation
+## 1. Complete references and pangenomes everywhere
 
-[Schloissnig et al., Nature 2025](https://doi.org/10.1038/s41586-025-09290-7) profile structural variation in 1,019 diverse humans by long-read sequencing. For anyone building cohort SV callsets, this is the main reference point for what a population-scale long-read resource looks like.
+T2T-CHM13 and HPRC graphs are moving from research to production: HPRC Release 2 covers 232 individuals ([Lucas et al. 2026](https://doi.org/10.64898/2026.07.21.739710), *preprint*), pangenome-aware variant callers are appearing, and graph genotyping makes SVs testable in short-read cohorts. Details: [T2T and pangenomes](../t2t-pangenome/).
 
-## Pangenome release 2 and SV resources
+## 2. Long reads as one assay for many questions
 
-HPRC release 2 ([Lucas et al., preprint](https://doi.org/10.64898/2026.07.21.739710)) and a pangenome SV resource for disease association ([Lin et al., preprint](https://doi.org/10.64898/2026.08.21.26361050)) point toward graph references replacing a single linear reference in clinical-grade pipelines. Expect tooling for graph-based genotyping to matter more.
+One long-read run now gives SNVs, SVs, tandem repeats, phasing and methylation together. Population catalogues exist: 1,019 long-read genomes from the 1000 Genomes samples ([Schloissnig et al. 2025](https://doi.org/10.1038/s41586-025-09290-7)) and HGSVC3 ([Logsdon et al. 2025](https://doi.org/10.1038/s41586-025-09140-6)). Details: [genetic variation](../genetic-variation/#35-structural-variants), [DNA methylation](../dna-methylation/).
 
-## Sequence-to-function and genome language models
+## 3. Biobank-scale whole genomes
 
-- [Evo 2](https://doi.org/10.1038/s41586-026-10176-5) (Nature 2026): a genome language model across all domains of life, for modelling and design.
-- [AlphaGenome](https://doi.org/10.1038/s41586-025-10014-0) (Nature 2026): regulatory variant effect prediction from sequence.
+UK Biobank WGS for about 490,000 participants ([2025](https://doi.org/10.1038/s41586-025-09272-9)) and All of Us ([2024](https://doi.org/10.1038/s41586-023-06957-x)) shift the problem from calling variants to computing on them: rare-variant tests, distributed engines and summary-statistic methods. Details: [genetic variation](../genetic-variation/#34-biobank-scale).
 
-Both bear on variant interpretation outside coding regions. Benchmark them on your own population before trusting scores, particularly for under-represented ancestries.
+## 4. Sequence-to-function models
 
-## Planetary-scale assembly
+AlphaGenome ([Avsec et al. 2026](https://doi.org/10.1038/s41586-025-10014-0)) predicts regulatory tracks and variant effects from sequence; Evo 2 ([Brixi et al. 2026](https://doi.org/10.1038/s41586-026-10176-5)) is a genome language model across all domains of life. They are useful for ranking non-coding variants, but they still need validation in the population and tissue you study. Details: [chromatin accessibility](../chromatin-accessibility/#32-motifs-and-sequence-models).
 
-[Logan](https://doi.org/10.1101/2024.07.30.605881) (bioRxiv 2024, preprint) assembles public sequencing archives at very large scale. It shows how archive reuse is changing metagenomics and discovery work.
+## 5. Foundation models in single-cell biology, and their limits
 
-## AI agents for analysis
+Peer-reviewed evaluations show that current single-cell foundation models do not beat simple linear baselines for predicting perturbation effects, and often lose to simpler embeddings zero-shot. Treat them as embedding tools until a benchmark says otherwise. Details: [single-cell](../single-cell/#4-future-directions-20242026).
 
-[Bu et al., Nature Biomedical Engineering 2026](https://doi.org/10.1038/s41551-026-01634-6) describe a multi-agent LLM framework for autonomous, tool-aware biomedical data analysis. The surrounding literature is mostly reviews and preprints, so treat claims of autonomy cautiously and keep a human in the loop for anything that reaches a clinical or publication decision.
+## 6. AI agents for analysis
 
-## Reference choice
+Multi-agent LLM systems that plan and run analyses are being published ([Bu et al. 2026](https://doi.org/10.1038/s41551-026-01634-6)). Most of the literature is still reviews and preprints. Keep a person responsible for every analysis that reaches a publication or a clinical decision, and test generated code as you would any untested code.
 
-T2T-CHM13 versus GRCh38 is no longer only a technical choice: see the mapping-bias report in [T2T genomes and pangenomes](../t2t-pangenome/). Record the reference build in every output.
+## 7. Planetary-scale reuse of public data
 
-## Interpretation caveats
+Logan assembled the public sequencing archive at very large scale ([Chikhi et al. 2024](https://doi.org/10.1101/2024.07.30.605881), *preprint*), turning raw reads that nobody re-analysed into searchable contigs.
 
-- Preprints are not peer reviewed; the HPRC2 and naked mole-rat entries may change.
-- Citation counts in OpenAlex for very recent papers are small and say little about quality.
+## 8. Diverse reference data, including Southeast Asia
+
+VN1K ([Tran et al. 2026](https://doi.org/10.1038/s41467-026-75375-0)), SG10K, GenomeAsia 100K and Southeast Asian imputation panels make ancestry-matched imputation, HLA typing and fine-mapping possible for Vietnamese and neighbouring populations. The remaining gap is functional data (eQTL, caQTL, mQTL) in the same ancestries. Details: [genetic variation](../genetic-variation/#36-asian-and-vietnamese-reference-data).
+
+## 9. Workflow languages grow up
+
+Nextflow's strict syntax became the default in version 26.04, and static typing is next; nf-core tooling already requires it. Details: [pipelines](../pipelines/).

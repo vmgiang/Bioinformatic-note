@@ -1,22 +1,88 @@
 ---
-title: "Pipelines and workflow managers"
-weight: 2
+title: "12. Pipelines and workflow managers"
+linkTitle: "12. Pipelines"
+weight: 12
+math: true
 ---
 
-## Nextflow ecosystem
+Turning scripts into reproducible, resumable, scalable workflows.
 
-- [Nextflow](https://www.nextflow.io/) is the workflow language and runtime. Its blog hosts a [learning guide](https://www.nextflow.io/blog/2020/learning-nextflow-in-2020.html), which is dated but still a fair starting point.
-- [nf-core](https://nf-co.re/) is the community collection of curated pipelines ([Ewels et al., Nature Biotechnology 2020](https://doi.org/10.1038/s41587-020-0439-x); preprint [bioRxiv 2019](https://doi.org/10.1101/610741)). Pipelines ship with containers (Docker, Singularity, Conda) and a common parameter schema. The older note linked nf-core to the Nextflow home page; use nf-co.re.
-- **Seqera Platform** is the current name for what was called Nextflow Tower. The old address `tower.nf` now redirects to `cloud.seqera.io`.
+## 1. Beginner
 
-## Other managers
+### 1.1 What a workflow manager does
 
-- [bcbio-nextgen](https://github.com/chapmanb/bcbio-nextgen): validated variant-calling and RNA-seq pipelines. The last commit I found is from August 2024, so check activity before adopting it for a new project.
-- [Appyters](https://appyters.maayanlab.cloud) ([Clarke et al., Patterns 2021](https://doi.org/10.1016/j.patter.2021.100213)): turns Jupyter notebooks into parameterised web apps. The catalogue is live.
-- [IHEC tools page](http://ihec-epigenomes.org/research/tools/): the page loads but no longer lists named tools, so it is not useful as a directory.
+A workflow manager turns a set of commands into a **directed acyclic graph** (DAG) of tasks. Each task declares its inputs, outputs and software environment (a container). The manager then
 
-## Choosing, in practice
+- runs independent tasks in parallel on a laptop, an HPC scheduler (Slurm, PBS) or a cloud batch service, with the same code;
+- **resumes** after a failure, re-running only tasks whose inputs changed;
+- records what ran, with which versions, for how long.
 
-- Population-scale cohort work (GWAS, relatedness, imputation) usually needs scatter-gather over many files; pick a manager that supports your scheduler (Slurm, cloud batch) and resumes after failure.
-- For distributed variant-level analysis, Spark-based frameworks avoid file-per-chunk bookkeeping at the cost of a heavier runtime. See [Spark4VCF](../about/) among the publications listed on my About page.
-- Reproducibility is mostly engineering: pinned container digests, versioned references, and tests on a small fixture. [Pérez-Rodríguez et al., Frontiers in Bioinformatics 2026](https://doi.org/10.3389/fbinf.2026.1824590) is a recent discussion of software engineering for pipelines.
+A bash script does none of these, which is why it breaks at the first cohort of more than a few samples.
+
+### 1.2 Worked example: a minimal Nextflow pipeline
+
+```groovy
+params.reads = 'data/*_{1,2}.fastq.gz'
+
+process FASTP {
+    // container 'quay.io/biocontainers/fastp:<version>'
+    input:
+    tuple val(sample), path(reads)
+
+    output:
+    tuple val(sample), path("${sample}_trim_{1,2}.fastq.gz"), emit: reads
+
+    script:
+    """
+    fastp -i ${reads[0]} -I ${reads[1]} \\
+          -o ${sample}_trim_1.fastq.gz -O ${sample}_trim_2.fastq.gz
+    """
+}
+
+workflow {
+    reads_ch = channel.fromFilePairs(params.reads)
+    FASTP(reads_ch)
+}
+```
+
+`channel.fromFilePairs` emits one item per sample, `(sample, [R1, R2])`. Nextflow starts one FASTP task per item, as many at once as the executor allows. `nextflow run main.nf -resume` after a crash skips every task whose inputs and script are unchanged.
+
+The same step in Snakemake is a rule matched on file names:
+
+```python
+rule fastp:
+    input:  r1="data/{s}_1.fastq.gz", r2="data/{s}_2.fastq.gz"
+    output: r1="trim/{s}_1.fastq.gz", r2="trim/{s}_2.fastq.gz"
+    shell:  "fastp -i {input.r1} -I {input.r2} -o {output.r1} -O {output.r2}"
+```
+
+Nextflow pushes data through channels (dataflow); Snakemake works backwards from the files you ask for.
+
+## 2. Intermediate: the systems
+
+| System | Strengths | Status (December 2026) |
+|---|---|---|
+| Nextflow ([Di Tommaso et al. 2017](https://doi.org/10.1038/nbt.3820)) + nf-core ([Ewels et al. 2020](https://doi.org/10.1038/s41587-020-0439-x)) | Dataflow, portable executors, large curated pipeline collection, nf-test | Strict syntax parser on by default since Nextflow 26.04; nf-core/tools 4.x (from April 2026) lints for strict syntax and the template requires Nextflow ≥ 25.10.4 |
+| Snakemake ([Mölder et al. 2021](https://doi.org/10.12688/f1000research.29032.2)) | Python, file-based rules, executor plugins | Version 9 |
+| WDL (Cromwell, miniwdl) | Terra and AnVIL, GATK best-practice workflows, Dockstore | Active; used by HPRC and vg workflows |
+| CWL ([Crusoe et al. 2022](https://doi.org/10.1145/3486897)) | Vendor-neutral standard | Active |
+| Galaxy ([Galaxy Community 2024](https://doi.org/10.1093/nar/gkae410)) | Web interface, training material | Active |
+
+**Seqera Platform** is the current name of what used to be Nextflow Tower (the old `tower.nf` address redirects to `cloud.seqera.io`). Wave builds containers on the fly and Fusion mounts object storage as a file system.
+
+A comparison of the main managers: [Wratten et al. 2021](https://doi.org/10.1038/s41592-021-01254-9).
+
+**Older options.** bcbio-nextgen pioneered validated community pipelines, but its last commit seen was in August 2024; prefer nf-core equivalents (sarek, rnaseq) for new projects.
+
+## 3. Advanced
+
+- **Testing.** nf-test snapshot tests on a small fixture, run in CI on every change; `nextflow lint` for strict syntax.
+- **Reproducibility.** Pin containers by digest, version the reference files, validate parameters with nf-schema, and export provenance (RO-Crate). The software versions file that nf-core pipelines write belongs in the methods section.
+- **Standards.** GA4GH ([Rehm et al. 2021](https://doi.org/10.1016/j.xgen.2021.100029)) defines the execution APIs (TES, WES), data access (DRS, htsget, refget) and variant and phenotype representations (VRS, Phenopackets) that let a workflow run where the data live.
+- **Distributed engines.** Spark/Hail jobs do their own parallelism; wrap one as a single Nextflow process rather than reimplementing Spark inside Nextflow. Use Nextflow for the per-sample fan-out and Spark for the cohort-level step.
+
+## 4. Future directions (2024–2026)
+
+- **Static typing** in Nextflow: typed inputs, outputs and records, checked before a run starts (on the 26.x roadmap; requires the strict parser).
+- Containers built per module by Seqera for nf-core.
+- LLM-assisted pipeline writing. Treat generated workflow code as untrusted until it passes tests on real data.
