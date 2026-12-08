@@ -1,5 +1,5 @@
 ---
-title: "Minh Giang — Notes"
+title: "Bioinfo-notes"
 type: docs
 cascade:
   type: docs

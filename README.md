@@ -1,4 +1,4 @@
-# Minh Giang — Notes
+# Bioinfo-notes
 
 Book-style notes site built with [Hugo](https://gohugo.io/) and the [Hextra](https://github.com/imfing/hextra) theme (MIT, vendored in `themes/hextra`), deployed to GitHub Pages by GitHub Actions on every push to `main`.
 
