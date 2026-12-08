@@ -218,7 +218,7 @@ $$
 
 ## 4. Future directions (2024–2026)
 
-- Haplotype-resolved methylomes at biobank scale from long reads, with methylation QTLs and imprinting read directly from phased reads.
+- Haplotype-resolved methylomes at cohort scale from long reads, with methylation QTLs and imprinting read directly from phased reads.
 - Methylation of sequence absent from the reference, mapped on pangenomes (HPRC Release 2, *preprint*).
 - Routine 5hmC and 6mA calling from PacBio and nanopore data (PacBio's Jasmine now calls both).
 - Long-read Vietnamese methylation references from VN1K.

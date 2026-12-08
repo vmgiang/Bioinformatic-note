@@ -231,7 +231,7 @@ Reproducibility has four layers, and a pipeline is only as reproducible as the w
 ### 4.2 Applications
 
 - **Clinical genomics.** Locked pipeline versions, signed containers and nf-test regression suites are the evidence a laboratory needs for validated clinical workflows; the unit of validation is the pipeline tag plus the container digests.
-- **Population cohorts.** Biobank-scale WGS (chapter on genetic variation) is run as per-sample scatter-gather plus a distributed cohort step. Regional cohorts such as VN1K follow the same design at smaller scale; the engineering lessons (resume, interval scatter, pinned references) transfer unchanged.
+- **Population cohorts.** Cohort-scale WGS (chapter on genetic variation) is run as per-sample scatter-gather plus a distributed cohort step. Regional cohorts such as VN1K follow the same design at smaller scale; the engineering lessons (resume, interval scatter, pinned references) transfer unchanged.
 - **Core facilities.** One reviewed pipeline version per project type, a params file kept with each delivery, and a scheduled CI run to catch upstream drift ([chapter 13](../learning/#3-running-a-bioinformatics-core)).
 
 ## 5. Exercises

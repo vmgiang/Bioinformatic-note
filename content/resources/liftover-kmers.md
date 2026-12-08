@@ -198,7 +198,7 @@ k-mer profiles of raw reads give reference-free QC before any alignment.
 ## 4. Future directions (2024–2026)
 
 - Pangenome coordinate systems that make pairwise chain files unnecessary.
-- k-mer-based genotyping of known variants at biobank scale (as in PanGenie).
+- k-mer-based genotyping of known variants at cohort scale (as in PanGenie).
 - Compressed k-mer indexes (spectrum-preserving string sets) for searching whole sequence archives.
 
 ### 4.1 Research directions
@@ -206,7 +206,7 @@ k-mer profiles of raw reads give reference-free QC before any alignment.
 - **Pangenome coordinates replace chain files.** HPRC Release 2 defines pangenome coordinate systems for variants without a position on a linear reference ([Lucas et al. 2026](https://doi.org/10.64898/2026.07.21.739710), *preprint*); the open problem is for annotation databases to adopt them.
 - **Liftover that reports where it fails.** Region-stratified failure rates, and a standard way to flag one-to-many and many-to-one lifts, are not yet standard output.
 - **Strand- and allele-aware lifting of summary statistics**, including allele frequencies and effect signs.
-- **Biobank-scale k-mer genotyping and compressed k-mer indexes** that search whole sequence archives.
+- **Cohort-scale k-mer genotyping and compressed k-mer indexes** that search whole sequence archives.
 
 ### 4.2 Applications
 

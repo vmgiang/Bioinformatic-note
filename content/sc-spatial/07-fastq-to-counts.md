@@ -164,7 +164,7 @@ Choice of model. For cell calling, start from the vendor's filtered matrix, and 
 
 - **Pooled-donor cohort studies.** Genotype demultiplexing assigns cells to donors, which then enter pseudobulk expression or eQTL models with the donors' genotypes, linking this chapter to GWAS-style analyses (the donor, not the cell, is the unit of replication; Section 9).
 - **Clinical samples with high ambient RNA.** Blood (red-cell *HBB* and *HBA*), tumour (necrotic debris) and tissue digests from biopsies often have high ambient RNA; correcting it avoids false markers when cell types are matched to treatment response or to a clinical label.
-- **Frozen archival tissue.** Single-nucleus protocols and intron-aware counting permit single-cell profiling of biobanked frozen tissue, where whole cells cannot be recovered.
+- **Frozen archival tissue.** Single-nucleus protocols and intron-aware counting permit single-cell profiling of archival frozen tissue, where whole cells cannot be recovered.
 - **Cohorts of under-represented ancestries.** Pooled-donor designs with genotyping are an efficient way to add donors from Southeast Asian populations to single-cell studies, because the genotypes needed for demultiplexing also serve eQTL and ancestry analyses; the ancestry composition of the donors should be reported with the data (Section 9).
 
 ## 7.8 Exercises

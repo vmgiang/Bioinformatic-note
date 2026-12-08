@@ -46,7 +46,6 @@ Most chapters end with a **bridge to statistical genetics** box: how the assay f
 These corrections were confirmed against primary sources or the tools' own repositories in December 2026:
 
 - **HPRC Release 2** has 232 individuals (preprint, July 2026); Release 1 had 47.
-- **UK Biobank** whole genomes for about 490,000 participants are published (Nature 2025).
 - **Long-read population SVs**: 1,019 genomes from the 1000 Genomes samples (Nature 2025).
 - **Nextflow 26.04** turned the strict syntax parser on by default; the nf-core template now requires Nextflow 25.10.4 or later.
 - **pb-CpG-tools** is deprecated in favour of **MethBat** (PacBio's Jasmine documentation), and Jasmine now also calls 5hmC and 6mA.

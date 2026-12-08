@@ -223,7 +223,7 @@ The false-positive count barely changes (about 275 to 290 per 100,000) because i
 
 ## 5. Bridge to statistical genetics
 
-Germline variants shape somatic evolution: inherited risk alleles (*BRCA1/2*, Lynch syndrome genes) change signatures, and germline polygenic scores for cancer risk are now combined with screening. Somatic calling also depends on the germline: a population-matched panel of normals removes more ancestry-specific germline variants from tumour-only calls, which is one practical reason for Vietnamese and other Asian reference panels (see [Asian and Vietnamese reference data](../genetic-variation/#39-asian-and-vietnamese-reference-data)).
+Germline variants shape somatic evolution: inherited risk alleles (*BRCA1/2*, Lynch syndrome genes) change signatures, and germline polygenic scores for cancer risk are now combined with screening. Somatic calling also depends on the germline: a population-matched panel of normals removes more ancestry-specific germline variants from tumour-only calls, which is one practical reason for Vietnamese and other Asian reference panels (see [Asian and Vietnamese reference data](../genetic-variation/#38-asian-and-vietnamese-reference-data)).
 
 ## 6. Exercises
 

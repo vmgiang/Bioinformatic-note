@@ -122,7 +122,7 @@ Aggregate peak analysis stacks the 21 × 21-pixel neighbourhoods of all called l
 Contact frequency is highest between neighbours on the same molecule, so the same data:
 
 - **Scaffold assemblies** (every T2T and HPRC assembly uses Hi-C or a relative), and separate the two parental haplotypes in trio-free assemblies.
-- **Detect SVs**: translocations and large inversions produce block-shaped signals off the diagonal (hic_breakfinder, [Dixon et al. 2018](https://doi.org/10.1038/s41588-018-0195-8)); see [structural variants](../genetic-variation/#38-structural-variants).
+- **Detect SVs**: translocations and large inversions produce block-shaped signals off the diagonal (hic_breakfinder, [Dixon et al. 2018](https://doi.org/10.1038/s41588-018-0195-8)); see [structural variants](../genetic-variation/#37-structural-variants).
 - **Phase** heterozygous SNPs over megabases.
 
 ### 3.3 Disease through broken domains

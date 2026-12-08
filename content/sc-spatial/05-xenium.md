@@ -213,7 +213,7 @@ Choice. Use the vendor cascade when stains worked and the report shows that most
 
 ### 5.12.2 Applications
 
-- **Tumour microenvironment in FFPE archives.** Janesick and colleagues resolved DCIS and invasive tumour regions in breast cancer by combining Xenium with Visium and Chromium Flex ([Janesick et al. 2023](https://doi.org/10.1038/s41467-023-43458-x)). The same design transfers to biobanked FFPE blocks.
+- **Tumour microenvironment in FFPE archives.** Janesick and colleagues resolved DCIS and invasive tumour regions in breast cancer by combining Xenium with Visium and Chromium Flex ([Janesick et al. 2023](https://doi.org/10.1038/s41467-023-43458-x)). The same design transfers to archival FFPE blocks.
 - **Translational biomarkers.** Spatial signatures can link tumour-cell state to immune context at defined disease stages. A Japanese study of lung adenocarcinoma, for example, profiled 30 patients across non-invasive and invasive stages with spatial transcriptome sequencing plus in situ RNA profiling ([Takano et al. 2024](https://doi.org/10.1038/s41467-024-54671-7)).
 - **Southeast Asia.** No peer-reviewed Xenium study on a Vietnamese cohort was found (OpenAlex, December 2026); this is an open niche for Vietnamese FFPE tumour archives, where panel design should use scRNA-seq references from the same population.
 

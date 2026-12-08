@@ -127,9 +127,9 @@ A core or a lab handling human data needs these rules in writing before the firs
 |---|---|
 | dbGaP (NIH, US) | A data access request to the relevant NIH Data Access Committee (DAC) and agreement to data use terms |
 | European Genome-phenome Archive (EGA) | A request to the data owner's DAC, which approves or declines; EGA stores and distributes the data |
-| Local biobank or consortium | Its own access committee, often with a data transfer agreement and a trusted research environment |
+| A local cohort or consortium | Its own access committee, often with a data transfer agreement and a trusted research environment |
 
-A **data access committee** decides whether a requested use fits the consent and the study's purpose. Practical consequences: give the committee a project description specific enough to judge, list every person who will touch the data, state where it will be stored and for how long, and expect weeks to months. Many biobanks now require analysis inside their own environment, with output checks for small cell counts, so budget for this in the timeline.
+A **data access committee** decides whether a requested use fits the consent and the study's purpose. Practical consequences: give the committee a project description specific enough to judge, list every person who will touch the data, state where it will be stored and for how long, and expect weeks to months. Many data holders now require analysis inside their own environment, with output checks for small cell counts, so budget for this in the timeline.
 
 **Frameworks.** The GA4GH Framework for Responsible Sharing of Genomic and Health-Related Data ([Knoppers 2014](https://doi.org/10.1186/s11568-014-0003-1)) sets the principles (respect for privacy, benefit sharing, transparency, reciprocity); the broader policy and technical standards are summarised in [Rehm et al. 2021](https://doi.org/10.1016/j.xgen.2021.100029). GA4GH also publishes a Regulatory and Ethics Toolkit and a Passports and authorisation standard that lets a researcher's approved status be recognised across repositories.
 

@@ -208,7 +208,7 @@ Later work extended the approach to other genes:
 
 - *BRCA2*: saturation genome editing-based clinical classification of variants ([Sahu et al. 2025](https://doi.org/10.1038/s41586-024-08349-1)).
 - *RAD51C*: 9,188 variants including more than 99.5% of possible coding single-nucleotide changes, classified by Gaussian mixture modelling with more than 99.9% accuracy against clinical truth sets, and evidence that some missense variants deplete more slowly (hypomorphs) ([Olvera-León et al. 2024](https://doi.org/10.1016/j.cell.2024.08.039)).
-- *BAP1*: 18,108 variants, 6,196 of them with abnormal function, with a classifier of more than 98% sensitivity and specificity, and a link between disruptive germline variants and circulating IGF-1 in the UK Biobank ([Waters et al. 2024](https://doi.org/10.1038/s41588-024-01799-3)).
+- *BAP1*: 18,108 variants, 6,196 of them with abnormal function, with a classifier of more than 98% sensitivity and specificity, and a link between disruptive germline variants and circulating IGF-1 in a large population cohort ([Waters et al. 2024](https://doi.org/10.1038/s41588-024-01799-3)).
 - *VHL*: the functional spectrum of pathogenic alleles ([Buckley et al. 2024](https://doi.org/10.1038/s41588-024-01800-z)).
 
 **Limits.** SGE reports what the cell line can show. A loss-of-function (growth) assay cannot score gain-of-function or dominant-negative effects, tissue-specific roles, or variants whose phenotype is not fitness. It does include splicing and RNA-level effects because the edit is in the genome, which is a strength of the method.
@@ -334,7 +334,7 @@ Computational predictors score *every* possible missense variant, which maps do 
 ### 4.2 Applications
 
 - **Clinical variant reclassification.** SGE scores of *BRCA1*, *BRCA2*, *RAD51C* and *BAP1* are used to classify variants of uncertain significance, via OddsPath calibration (Section 3.5).
-- **Ancestry equity.** [Dawood et al. 2024](https://doi.org/10.1186/s13073-024-01392-7) found a higher prevalence of variants of uncertain significance in individuals of non-European-like genetic ancestry in All of Us and gnomAD, and that incorporating calibrated MAVE data into ClinGen rules reclassified such variants at a higher rate. Functional data are independent of the ancestry of the people sequenced, which is why they help.
+- **Ancestry equity.** [Dawood et al. 2024](https://doi.org/10.1186/s13073-024-01392-7) found a higher prevalence of variants of uncertain significance in individuals of non-European-like genetic ancestry in gnomAD and other large reference datasets, and that incorporating calibrated MAVE data into ClinGen rules reclassified such variants at a higher rate. Functional data are independent of the ancestry of the people sequenced, which is why they help.
 - **Drug target and resistance discovery.** Genome-wide knockout and CRISPRa screens find dependencies and resistance genes, with DepMap as the cross-check. Base-editing of *EGFR* tests drug response (Section 3.3).
 - **Asia and Vietnam.** No published saturation genome editing, deep mutational scanning or MPRA study built specifically on a Vietnamese or Southeast Asian cohort or variant set was verified (December 2026). Population-specific rare variants from VN1K-type data are a natural *input* to look up in MaveDB and in existing SGE maps, but that would be new work, not an existing result.
 

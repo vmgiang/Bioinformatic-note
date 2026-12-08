@@ -205,7 +205,7 @@ If a variant has true frequency $p$ and a reference holds $n$ chromosomes, the c
 Practical rules:
 
 - Use the *highest* ancestry-group frequency for exclusion criteria, and require enough alleles in that group (BA1 guidance asks for a large dataset).
-- gnomAD v4 contains exome data from the UK Biobank (416,555 individuals), so European-ancestry numbers are large; a "singleton" in European groups is not equally informative for other groups.
+- gnomAD v4 draws most of its exomes from European-ancestry cohorts, so European-ancestry numbers are large; a "singleton" in European groups is not equally informative for other groups.
 - If the patient's ancestry has no matching group, say so in the report; it weakens PM2 and BA1 evidence alike.
 
 ### 3.4 Segregation and de novo evidence
@@ -308,7 +308,7 @@ When reference data come mostly from European people, two errors follow: variant
 
 - **Misclassification.** In hypertrophic cardiomyopathy, several variants originally reported as pathogenic were common in people of African ancestry and were reclassified as benign; the patients who had received positive reports were of African or unspecified ancestry, and simulations showed that even a small number of Black Americans in control cohorts would have prevented the errors ([Manrai et al. 2016](https://doi.org/10.1056/NEJMsa1507092)).
 - **VUS burden.** In 1,689,845 people tested with hereditary-disease panels, 41.0% had at least one VUS, and more VUS were found per sequenced gene in people who were not European White; of 37,699 unique VUS later reclassified, 80.2% became benign or likely benign ([Chen et al. 2023](https://doi.org/10.1001/jamanetworkopen.2023.39571)). Separately, a hereditary-cancer laboratory reclassified 24.9% of its reported VUS over about a decade, 91.2% of reclassified unique VUS being downgraded ([Mersch et al. 2018](https://doi.org/10.1001/jama.2018.13152)).
-- **What fixes it.** Local reference data ([Chapter 1 on Asian and Vietnamese reference data](../genetic-variation/#39-asian-and-vietnamese-reference-data)): VN1K ([Tran et al. 2026](https://doi.org/10.1038/s41467-026-75375-0)) for Kinh frequencies, gnomAD East Asian only as a proxy (section 3.3 shows the limits of both), and sharing classifications of local variants to ClinVar.
+- **What fixes it.** Local reference data ([Chapter 1 on Asian and Vietnamese reference data](../genetic-variation/#38-asian-and-vietnamese-reference-data)): VN1K ([Tran et al. 2026](https://doi.org/10.1038/s41467-026-75375-0)) for Kinh frequencies, gnomAD East Asian only as a proxy (section 3.3 shows the limits of both), and sharing classifications of local variants to ClinVar.
 
 ### 3.11 ClinVar conflicts and VUS reclassification
 
@@ -320,14 +320,14 @@ Prefer expert-panel (3-star) or practice-guideline (4-star) entries, check the d
 
 **Secondary findings.** When exome or genome sequencing is done for another reason, ACMG recommends actively looking in a defined list of genes whose pathogenic variants have actionable consequences (cancer predisposition, cardiomyopathy and arrhythmia, familial hypercholesterolaemia, others). The current list is SF v3.3 ([Lee et al. 2025](https://doi.org/10.1016/j.gim.2025.101454)), which added three genes (*ABCD1*, *CYP27A1*, *PLN*) to the 81 of v3.2 ([Miller et al. 2023](https://doi.org/10.1016/j.gim.2023.100866)). Only pathogenic and likely pathogenic variants are returned; consent for secondary findings is a separate decision. Tumour–normal sequencing raises the same issue ([cancer genomics](../cancer-genomics/)).
 
-**Newborn genome sequencing.** The GUARDIAN study screened newborns for 156 early-onset conditions with established interventions: in its first 4,000 infants, 3.7% were screen-positive, and treatable conditions not on conventional screening were found ([Ziegler et al. 2025](https://doi.org/10.1001/jama.2024.19662)). Whether this improves outcomes is not yet known; see [new directions, section 11](../new-directions/#11-newborn-genome-sequencing). For interpretation the stakes differ from diagnostic testing: the prior probability that a variant in an unselected infant is disease-causing is far below the 10% of the points model, so evidence thresholds, penetrance data and gene lists have to be set for screening, not for referral.
+**Newborn genome sequencing.** The GUARDIAN study screened newborns for 156 early-onset conditions with established interventions: in its first 4,000 infants, 3.7% were screen-positive, and treatable conditions not on conventional screening were found ([Ziegler et al. 2025](https://doi.org/10.1001/jama.2024.19662)). Whether this improves outcomes is not yet known; see [new directions, section 11](../new-directions/#10-newborn-genome-sequencing). For interpretation the stakes differ from diagnostic testing: the prior probability that a variant in an unselected infant is disease-causing is far below the 10% of the points model, so evidence thresholds, penetrance data and gene lists have to be set for screening, not for referral.
 
 ### 3.13 Gene discovery: burden tests and enrichment
 
 When no known gene explains a family, the question changes from classifying a variant to *proving a gene*. Gene–disease validity is graded with the ClinGen framework ([Strande et al. 2017](https://doi.org/10.1016/j.ajhg.2017.04.015)), which scores genetic evidence (case-level variants, segregation, case–control) and experimental evidence (function, models, rescue) into the classes definitive, strong, moderate, limited, no reported evidence and conflicting. Statistical support comes from three designs:
 
 - **De novo enrichment** in trios (section 3.4).
-- **Rare-variant burden tests**: collapse qualifying rare variants in a gene (for example LoF and predicted-damaging missense below a frequency cut) and compare carrier counts between cases and controls. Burden testing across 57,000 genomes in the 100,000 Genomes pilot found three new disease genes and 19 new associations ([Smedley et al. 2021](https://doi.org/10.1056/NEJMoa2035790)); in 394,841 UK Biobank exomes, gene-based tests across 4,529 phenotypes show that discovery is tightly linked to allele frequency and deleteriousness ([Karczewski et al. 2022](https://doi.org/10.1016/j.xgen.2022.100168)).
+- **Rare-variant burden tests**: collapse qualifying rare variants in a gene (for example LoF and predicted-damaging missense below a frequency cut) and compare carrier counts between cases and controls. Burden testing across 57,000 genomes in the 100,000 Genomes pilot found three new disease genes and 19 new associations ([Smedley et al. 2021](https://doi.org/10.1056/NEJMoa2035790)); in 394,841 exomes from a large population cohort, gene-based tests across 4,529 phenotypes show that discovery is tightly linked to allele frequency and deleteriousness ([Karczewski et al. 2022](https://doi.org/10.1016/j.xgen.2022.100168)).
 - **Segregation** in large families, then functional work.
 
 ### 3.14 Analysis models
@@ -373,10 +373,10 @@ When no known gene explains a family, the question changes from classifying a va
 
 A GWAS estimates a small average effect for a common variant; interpretation asks whether one rare variant is *sufficient* to cause disease in one person. They share tools:
 
-- **Reference panels.** The panels used for imputation and PRS ([genetic variation](../genetic-variation/#39-asian-and-vietnamese-reference-data)) also supply frequency evidence; a panel that imputes rare Vietnamese variants well gives better BA1, BS1 and PM2 evidence.
-- **Burden tests.** Gene-based rare-variant tests in biobanks (SKAT-O, REGENIE) are the statistical sibling of section 3.13.
+- **Reference panels.** The panels used for imputation and PRS ([genetic variation](../genetic-variation/#38-asian-and-vietnamese-reference-data)) also supply frequency evidence; a panel that imputes rare Vietnamese variants well gives better BA1, BS1 and PM2 evidence.
+- **Burden tests.** Gene-based rare-variant tests in large population cohorts (SKAT-O, REGENIE) are the statistical sibling of section 3.13.
 - **Bayes factors.** Fine-mapping posterior inclusion probabilities and the points model use the same logic: prior odds times a likelihood ratio.
-- **Penetrance.** The denominator of section 1.5 can be estimated from biobank carriers, and a polygenic background modifies the risk of a monogenic variant.
+- **Penetrance.** The denominator of section 1.5 can be estimated from carriers in large population cohorts, and a polygenic background modifies the risk of a monogenic variant.
 - **QTLs.** RNA outlier calls (section 3.9) are the individual-level version of expression-QTL logic.
 
 ## 6. Exercises
